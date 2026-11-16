@@ -1,0 +1,2 @@
+-keep class com.newspulse.classic.** { *; }
+-dontwarn okio.**

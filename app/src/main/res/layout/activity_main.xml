@@ -1,0 +1,446 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <!-- ============ 主界面 ============ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:background="@color/window_bg">
+
+        <!-- 顶栏：三横 / 搜索（居中） / 铃铛通知 / 夜间模式 -->
+        <LinearLayout
+            android:id="@+id/topbar"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/topbar_height"
+            android:background="@color/brand"
+            android:elevation="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
+
+            <ImageButton
+                android:id="@+id/btn_menu"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desc_menu"
+                app:srcCompat="@drawable/ic_menu_fold"
+                app:tint="@color/white" />
+
+            <TextView
+                android:id="@+id/search_box"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_search_box"
+                android:drawableStart="@drawable/ic_search"
+                android:drawablePadding="6dp"
+                android:gravity="center_vertical"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/search_hint"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <ImageButton
+                android:id="@+id/btn_bell"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desc_bell"
+                app:srcCompat="@drawable/ic_bell"
+                app:tint="@color/white" />
+
+            <ImageButton
+                android:id="@+id/btn_night"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desc_night"
+                app:srcCompat="@drawable/ic_night"
+                app:tint="@color/white" />
+        </LinearLayout>
+
+        <!-- 橙色设备状态警示条：自检结果自动填，正常状态隐藏 -->
+        <TextView
+            android:id="@+id/warn_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:background="@color/accent"
+            android:textColor="@color/white"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- 首页三栏：精选 / 虚拟 / 视频（仅首页显示） -->
+        <LinearLayout
+            android:id="@+id/tabstrip"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:orientation="horizontal"
+            android:background="@color/card_bg"
+            android:elevation="2dp">
+
+            <TextView
+                android:id="@+id/tab_featured"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/tab_featured"
+                android:textColor="@color/brand"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/tab_virtual"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/tab_virtual"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/tab_video"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/tab_video"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:clickable="true"
+                android:focusable="true" />
+        </LinearLayout>
+
+        <!-- 中间画面 -->
+        <FrameLayout
+            android:id="@+id/content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <!-- 下面四个按键：首页 / 直播 / 爆料 / 我的 -->
+        <LinearLayout
+            android:id="@+id/bottombar"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/bottombar_height"
+            android:background="@color/card_bg"
+            android:elevation="8dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/tab_home"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    app:srcCompat="@drawable/ic_home"
+                    app:tint="@color/icon_tint" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/tab_home"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+                <View
+                    android:layout_width="4dp"
+                    android:layout_height="4dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/bg_tab_dot"
+                    android:visibility="invisible" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tab_live"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    app:srcCompat="@drawable/ic_camera"
+                    app:tint="@color/icon_tint" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/tab_live"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+                <View
+                    android:layout_width="4dp"
+                    android:layout_height="4dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/bg_tab_dot"
+                    android:visibility="invisible" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tab_tip"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    app:srcCompat="@drawable/ic_tip"
+                    app:tint="@color/icon_tint" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/tab_tip"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+                <View
+                    android:layout_width="4dp"
+                    android:layout_height="4dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/bg_tab_dot"
+                    android:visibility="invisible" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tab_mine"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    app:srcCompat="@drawable/ic_user_line"
+                    app:tint="@color/icon_tint" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/tab_mine"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+                <View
+                    android:layout_width="4dp"
+                    android:layout_height="4dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/bg_tab_dot"
+                    android:visibility="invisible" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- ============ 抽屉：网易云式减法列表 ============ -->
+    <LinearLayout
+        android:layout_width="@dimen/drawer_width"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="@color/drawer_bg"
+        android:orientation="vertical">
+
+        <include layout="@layout/nav_header" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="10dp">
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingStart="20dp" android:paddingEnd="20dp"
+                    android:paddingTop="6dp" android:paddingBottom="4dp"
+                    android:text="@string/group_common" android:textColor="@color/drawer_group"
+                    android:textSize="10sp" />
+
+                <LinearLayout android:id="@+id/menu_message"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true" android:focusable="true"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="20dp" android:paddingEnd="20dp">
+                    <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                        app:srcCompat="@drawable/ic_message_line" app:tint="@color/icon_tint" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp" android:text="@string/drawer_message"
+                        android:textColor="@color/drawer_text" android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout android:id="@+id/menu_favorite"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true" android:focusable="true"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="20dp" android:paddingEnd="20dp">
+                    <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                        app:srcCompat="@drawable/ic_star_line" app:tint="@color/icon_tint" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp" android:text="@string/drawer_favorite"
+                        android:textColor="@color/drawer_text" android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout android:id="@+id/menu_more"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true" android:focusable="true"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="20dp" android:paddingEnd="20dp">
+                    <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                        app:srcCompat="@drawable/ic_grid1" app:tint="@color/icon_tint" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp" android:text="@string/drawer_more"
+                        android:textColor="@color/drawer_text" android:textSize="14sp" />
+                </LinearLayout>
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingStart="20dp" android:paddingEnd="20dp"
+                    android:paddingTop="20dp" android:paddingBottom="4dp"
+                    android:text="@string/group_system" android:textColor="@color/drawer_group"
+                    android:textSize="10sp" />
+
+                <LinearLayout android:id="@+id/menu_settings"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true" android:focusable="true"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="20dp" android:paddingEnd="20dp">
+                    <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                        app:srcCompat="@drawable/ic_settings_line" app:tint="@color/icon_tint" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp" android:text="@string/drawer_settings"
+                        android:textColor="@color/drawer_text" android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout android:id="@+id/menu_test"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true" android:focusable="true"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="20dp" android:paddingEnd="20dp">
+                    <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                        app:srcCompat="@drawable/ic_lock" app:tint="@color/icon_tint" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp" android:text="@string/drawer_test"
+                        android:textColor="@color/drawer_text" android:textSize="14sp" />
+                    <ImageView android:layout_width="12dp" android:layout_height="12dp"
+                        android:layout_marginStart="6dp"
+                        app:srcCompat="@drawable/ic_lock" app:tint="@color/drawer_sub" />
+                </LinearLayout>
+
+                <LinearLayout android:id="@+id/menu_about"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true" android:focusable="true"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="20dp" android:paddingEnd="20dp">
+                    <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                        app:srcCompat="@drawable/ic_info" app:tint="@color/icon_tint" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp" android:text="@string/drawer_about"
+                        android:textColor="@color/drawer_text" android:textSize="14sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- 底部三个极小工具入口：无背景无卡片 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingStart="14dp" android:paddingEnd="14dp"
+            android:paddingTop="10dp" android:paddingBottom="6dp">
+
+            <LinearLayout android:id="@+id/tool_night"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:gravity="center"
+                android:orientation="vertical" android:clickable="true" android:focusable="true"
+                android:background="?attr/selectableItemBackground">
+                <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                    app:srcCompat="@drawable/ic_moon_line" app:tint="@color/icon_tint" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="@string/tool_night"
+                    android:textColor="@color/drawer_sub" android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/tool_home"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:gravity="center"
+                android:orientation="vertical" android:clickable="true" android:focusable="true"
+                android:background="?attr/selectableItemBackground">
+                <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                    app:srcCompat="@drawable/ic_home" app:tint="@color/icon_tint" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="@string/tool_home"
+                    android:textColor="@color/drawer_sub" android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/tool_about"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:gravity="center"
+                android:orientation="vertical" android:clickable="true" android:focusable="true"
+                android:background="?attr/selectableItemBackground">
+                <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                    app:srcCompat="@drawable/ic_info" app:tint="@color/icon_tint" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="@string/tool_about"
+                    android:textColor="@color/drawer_sub" android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:padding="10dp"
+            android:text="@string/version_line"
+            android:textColor="@color/drawer_sub"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+</androidx.drawerlayout.widget.DrawerLayout>

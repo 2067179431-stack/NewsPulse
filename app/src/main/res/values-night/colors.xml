@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 纯深色模式：所有界面统一深底，不再有白块 -->
+    <color name="brand">#FF232A4D</color>
+    <color name="brand_dark">#FF08090C</color>
+    <color name="accent">#FFF5B544</color>
+    <color name="window_bg">#FF08090C</color>
+    <color name="card_bg">#FF141821</color>
+    <color name="text_primary">#FFF3F4F6</color>
+    <color name="text_secondary">#FF9CA3AF</color>
+    <color name="divider">#FF2A2F3A</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="icon_tint">#FFA5B4FC</color>
+    <color name="tab_selected">#FF1C2333</color>
+    <color name="ic_launcher_background">#FF232A4D</color>
+    <!-- 抽屉 / 减法页：深色一套 -->
+    <color name="drawer_bg">#FF1A1A1B</color>
+    <color name="glass_bg">#221A1A1B</color>
+    <color name="drawer_text">#FFF3F4F6</color>
+    <color name="drawer_sub">#FF9CA3AF</color>
+    <color name="drawer_group">#FF8B92A6</color>
+    <color name="drawer_link">#FF9FA8FF</color>
+    <color name="drawer_badge_text">#FFCFD6FF</color>
+    <!-- 抽屉头部横幅：恒亮紫蓝底，文字专用一套，昼夜都不跟着色板变 -->
+    <color name="header_text">#FFFFFFFF</color>
+    <color name="header_sub">#D9FFFFFF</color>
+    <color name="header_link">#FFCFD6FF</color>
+    <color name="header_badge_text">#FFFFFFFF</color>
+    <color name="header_badge_bg">#33FFFFFF</color>
+</resources>

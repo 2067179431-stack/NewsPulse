@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  明文白名单：内网博客 / DDNS / 富士站 / 内网 M3U8 全是 http。
+  base-config 关掉全局明文，只对下面三个域名放行，不整站开口子。
+  android:usesCleartextTraffic="true" 仅为兼容 API 23（6.0 不读本配置）；
+  7.0+ 一律以本文件为准。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">10.31.3.10</domain>
+        <domain includeSubdomains="true">fuxinnas.sytes.net</domain>
+        <domain includeSubdomains="true">netfujidevpro.e.zwz.hk</domain>
+    </domain-config>
+</network-security-config>

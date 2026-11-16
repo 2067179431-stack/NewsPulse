@@ -1,0 +1,76 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// ---------- 签名配置（重点）----------
+// 密钥信息只从 local.properties 或环境变量读取，绝不写进源码、绝不提交到仓库。
+// 没有密钥时 assembleRelease 会产出 -unsigned.apk，可用 scripts/sign-apk.sh 补签。
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) {
+    localFile.withInputStream { localProps.load(it) }
+}
+def prop = { String key, String env, String fallback ->
+    localProps.getProperty(key) ?: System.getenv(env) ?: fallback
+}
+def ksFile = prop('keystore.file', 'NP_KEYSTORE', null)
+def ksPassword = prop('keystore.password', 'NP_KEYSTORE_PASSWORD', null)
+def ksAlias = prop('keystore.alias', 'NP_KEY_ALIAS', 'newspulse')
+def ksKeyPassword = prop('keystore.keyPassword', 'NP_KEY_PASSWORD', null) ?: ksPassword
+def hasKeystore = ksFile != null && ksPassword != null && file(ksFile).exists()
+
+android {
+    namespace 'com.newspulse.classic'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.newspulse.classic'
+        // Android 6.0 (API 23) 起装；上限不靠 targetSdk 卡，靠「不调用高版本专属 API」保证
+        minSdk 23
+        targetSdk 34
+        versionCode 6
+        versionName '2.4.0-design'
+        vectorDrawables { useSupportLibrary true }
+    }
+
+    signingConfigs {
+        release {
+            if (hasKeystore) {
+                storeFile file(ksFile)
+                storePassword ksPassword
+                keyAlias ksAlias
+                keyPassword ksKeyPassword
+                // minSdk 23：AGP 会自动同时启用 v1(jar) + v2 签名。
+                // Android 6.0/7.0 只认 v1，不能关掉，否则老机器装不上。
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // 配了密钥就直接产出已签名 APK；没配则产出 unsigned 包，交给 sign-apk.sh
+            if (hasKeystore) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+dependencies {
+    // 传统 View + XML 路线：只保留兼容层，不引入 Compose / Navigation / Room / Coil
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.drawerlayout:drawerlayout:1.1.1'
+    // 下拉刷新：官方轻量控件（约 40KB），不引 RecyclerView / Material
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    // 仅「测试模式」里的订阅源抓取会用到网络
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+}

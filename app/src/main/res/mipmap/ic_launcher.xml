@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API 23~25 的兜底图标：普通 vector，不用 adaptive-icon（那是 API 26 才有） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FF4F46E5"
+        android:pathData="M4,4h40a4,4 0 0,1 4,4v32a4,4 0 0,1 -4,4H4a4,4 0 0,1 -4,-4V8a4,4 0 0,1 4,-4z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M11,12h26v24h-26z" />
+    <path android:fillColor="#FF4F46E5"
+        android:pathData="M14,16h20v4h-20z M14,23h14v3h-14z M14,28h20v3h-20z M14,33h12v3h-12z" />
+    <path android:fillColor="#FFF59E0B"
+        android:pathData="M32,22a3,3 0 1,1 6,0a3,3 0 1,1 -6,0z" />
+</vector>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="topbar_height">56dp</dimen>
+    <dimen name="bottombar_height">60dp</dimen>
+    <dimen name="drawer_width">280dp</dimen>
+    <dimen name="page_padding">16dp</dimen>
+    <dimen name="card_radius">4dp</dimen>
+</resources>
