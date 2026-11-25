@@ -15,20 +15,20 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 「虚拟」栏专用数据源：IMG团队网站 https://imgnews.cn
+ * 「虚拟」栏专用数据源：公开演示源 https://example.invalid
  *
  * 合规边界：只请求公开的 https 页面，带可识别 UA；不做 UA 伪装、不加 Referer 绕过、
  * 不挂代理穿 WAF、不解析付费/登录内容。站点返回 403 或超时，一律回退内置快照。
  *
  * 已探明的真实结构（2026-11）：
- *   列表页  https://imgnews.cn/news.php
- *   详情页  https://imgnews.cn/article.php?id=N
+ *   列表页  https://example.invalid/news.php
+ *   详情页  https://example.invalid/article.php?id=N
  *   有效 id 不连续：7 = 临东市年报，3 = 北湾站，1 = 戊城两周年；其余 id 回落到列表页。
  *   详情页含「发布时间」「图片来源」「新闻来源/来源」字段与若干 <p> 正文段落。
  */
-object ImgHub {
+object VirtualHub {
 
-    private const val BASE = "https://imgnews.cn"
+    private const val BASE = "https://example.invalid"
     private const val LIST_URL = "$BASE/news.php"
     private const val DETAIL_URL = "$BASE/article.php?id="
     private const val UA = "NewsPulseClassic/2.0 (Android news reader; contact: you@example.com)"
@@ -120,7 +120,7 @@ object ImgHub {
 
     fun snapshot(context: Context): List<Article> {
         return try {
-            val text = context.assets.open("virtual_news.json")
+            val text = context.assets.open("virtual_demo.json")
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
             parseSnapshot(JSONObject(text))
         } catch (_: Exception) {
@@ -145,7 +145,7 @@ object ImgHub {
                     date = a.optString("date"),
                     link = a.optString("link"),
                     paragraphs = ps,
-                    newsSource = a.optString("news_source", "IMG团队网站"),
+                    newsSource = a.optString("news_source", "公开演示源"),
                     imageSource = a.optString("image_source", ""),
                     imageUrl = a.optString("image_url", "")
                 )
@@ -255,7 +255,7 @@ object ImgHub {
         if (paragraphs.isEmpty()) return null
 
         val newsSource = Regex("""(?:新闻来源|来源)[:：]\s*([^\n<]{2,40})""")
-            .find(flat)?.groupValues?.get(1)?.trim() ?: "IMG团队网站"
+            .find(flat)?.groupValues?.get(1)?.trim() ?: "公开演示源"
         val imageSource = Regex("""图片来源[:：]\s*([^\n<]{2,40})""")
             .find(flat)?.groupValues?.get(1)?.trim().orEmpty()
 
