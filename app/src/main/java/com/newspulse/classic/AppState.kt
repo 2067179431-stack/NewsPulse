@@ -21,6 +21,13 @@ object AppState {
     /** 双重认证是否可用：只在在线模式能用，离线一律 false。 */
     fun twoFactorAvailable(): Boolean = online && serverConfigured && serviceOnline
 
+    /**
+     * V1.11 9.1.2 sessionRejectAuto：用户取消「检测到读屏服务」弹窗后，
+     * 本次 APP 生命周期内不再自动弹窗；**不持久化**，下次冷启动重新检测。
+     */
+    @Volatile
+    var sessionRejectAuto: Boolean = false
+
     fun applyResult(r: SelfCheck.Result) {
         online = r.networkOk
         serverConfigured = r.serverConfigured

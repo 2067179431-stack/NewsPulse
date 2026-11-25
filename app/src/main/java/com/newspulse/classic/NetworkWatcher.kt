@@ -34,6 +34,9 @@ object NetworkWatcher {
         val r = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 val now = isOnline(ctx)
+                // v23：网络一变就重判 WiFi / WAPI / VPN 内网 / 蓝牙 / 移动，
+                // 直播详情页与状态条拿到的始终是最新环境，不用等用户手动点「重新检测」。
+                NetEnv.detect(ctx) { }
                 if (now != AppState.online) {
                     AppState.online = now
                     if (!now) AppState.serviceOnline = false

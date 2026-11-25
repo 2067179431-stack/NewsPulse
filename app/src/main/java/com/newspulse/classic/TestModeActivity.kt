@@ -23,17 +23,27 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * 测试模式：与主菜单完全不是一套 UI 的纯黑调试台。
- * 没有靛蓝工具栏、没有抽屉、没有底部四键；密码校验通过后整屏切到这里。
- * 6 个一级菜单，每层都有返回。
+ * 测试模式（v22）：与主菜单完全不是一套 UI 的纯黑调试台。
+ *
+ * v22 新增：
+ *  - 新闻源 / 视频源 / 直播源三类都能添加、删除、恢复默认；
+ *  - 登录接口、在线服务器地址都有预留位与测试按钮（只存地址 / 只探可达性）；
+ *  - 任何配置「保存到设置即应用」，不重启、不退出测试模式；
+ *  - 改过配置后点退出，会重新跑一遍「初始化中」的完整启动自检再回主界面；
+ *  - 新增 8091~8095 五个可交互报错弹窗，既能预览也会在真实校验失败时弹出。
  */
 class TestModeActivity : AppCompatActivity() {
 
     private lateinit var stage: FrameLayout
     private lateinit var crumb: TextView
-    private var level = 0          // 0=一级菜单，1=子菜单，2=结果
-    private var which = -1
+    private var level = 0          // 0=分类，1=类内列表，2=明细，3=结果
+    private var which = -1         // 当前分类索引
+    private var detailIdx = -1     // 当前明细索引
     private val main = Handler(Looper.getMainLooper())
+
+    /** 进入测试模式时的配置快照：退出时比对，判断要不要重跑初始化自检。 */
+    private var enteredFingerprint = ""
+    private var exiting = false
 
     private val netClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
@@ -41,6 +51,7 @@ class TestModeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.applyNight(this)
+        enteredFingerprint = Prefs.configFingerprint()
         val c = this as Context
         val root = Ui.vertical(c).apply {
             setBackgroundColor(Ui.BLACK)
@@ -72,7 +83,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(stage)
-        root.addView(mono(c, "RETURN = 返回主菜单    ·    独立于主界面", 10f, Ui.GREEN).apply {
+        root.addView(mono(c, "RETURN = 返回 / 退出（改过配置先自检）    ·    独立于主界面", 10f, Ui.GREEN).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -91,7 +102,7 @@ class TestModeActivity : AppCompatActivity() {
             setPadding(0, 0, Ui.dp(c, 16), 0)
         }
         addView(back)
-        addView(mono(c, "TEST MODE / v2.0", 14f, Ui.WHITE).apply {
+        addView(mono(c, "TEST MODE / v2.5", 14f, Ui.WHITE).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             gravity = Gravity.CENTER
         })
@@ -120,18 +131,32 @@ class TestModeActivity : AppCompatActivity() {
         "网络测试", "新闻源测试", "视频源测试",
         "最新字幕条类型预览", "账号与双重认证测试",
         "降级与自检测试", "关于测试模式",
-        "内网与专网选路测试", "看原始页面"
+        "内网链路测试", "看原始页面",
+        "新闻源配置 · 添加/删除", "直播源配置 · 添加/删除",
+        "接口预留 / 报错弹窗",
+        "发现新版本弹窗", "手动更新（本地资源包）",
+        "远端更新自检", "在线服务与更新流程"
+    )
+
+    /** v3.0：不再把 12 项平铺在一屏，按 5 个大类收口；类内仍是原来的明细。 */
+    private val groups = listOf(
+        "网络与链路" to listOf(0, 7, 8),
+        "内容源" to listOf(1, 2, 9, 10),
+        "账号与安全" to listOf(4),
+        "界面与提示" to listOf(3, 11),
+        "自检与关于" to listOf(5, 6),
+        "更新与资源包" to listOf(12, 13, 14, 15)
     )
 
     private fun showMenu() {
-        level = 0; which = -1
-        crumb.text = "ROOT / TEST MODE"
+        level = 0; which = -1; detailIdx = -1
+        crumb.text = "ROOT / TEST MODE · ${groups.size} 个类"
         val c = this as Context
         val body = Ui.vertical(c)
-        items.forEachIndexed { i, name ->
+        groups.forEachIndexed { i, (name, members) ->
             val row = Ui.horizontal(c).apply {
                 val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 58)
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 64)
                 )
                 layoutParams = lp
                 setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 14), 0)
@@ -141,11 +166,46 @@ class TestModeActivity : AppCompatActivity() {
                     Ui.dp(c, 40), LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             })
-            row.addView(mono(c, name, 15f, Ui.WHITE).apply {
+            row.addView(mono(c, "$name（${members.size} 项）", 15f, Ui.WHITE).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             row.addView(mono(c, ">", 14f, 0xFF6B7280.toInt()))
-            row.setOnClickListener { showSub(i) }
+            row.setOnClickListener { showGroup(i) }
+            body.addView(row)
+            body.addView(View(c).apply {
+                setBackgroundColor(0xFF222222.toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
+                )
+            })
+        }
+        put(scroll(c, body))
+    }
+
+    /** 二级：列出该大类下的原明细，点进去才是原来的测试按钮页。 */
+    private fun showGroup(i: Int) {
+        level = 1; which = i; detailIdx = -1
+        crumb.text = "ROOT / ${groups[i].first}"
+        val c = this as Context
+        val body = Ui.vertical(c)
+        groups[i].second.forEach { idx ->
+            val row = Ui.horizontal(c).apply {
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 58)
+                )
+                layoutParams = lp
+                setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 14), 0)
+            }
+            row.addView(mono(c, String.format("%02d", idx + 1), 13f, Ui.GREEN).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(c, 40), LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            })
+            row.addView(mono(c, items[idx], 15f, Ui.WHITE).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(mono(c, ">", 14f, 0xFF6B7280.toInt()))
+            row.setOnClickListener { showDetail(idx) }
             body.addView(row)
             body.addView(View(c).apply {
                 setBackgroundColor(0xFF222222.toInt())
@@ -159,9 +219,9 @@ class TestModeActivity : AppCompatActivity() {
 
     // ---------- 二级 ----------
 
-    private fun showSub(i: Int) {
-        level = 1; which = i
-        crumb.text = "ROOT / ${String.format("%02d", i + 1)} ${items[i]}"
+    private fun showDetail(i: Int) {
+        level = 2; detailIdx = i
+        crumb.text = "ROOT / 分类 / ${items[i]}"
         val c = this as Context
         val body = Ui.vertical(c).apply {
             setPadding(Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12))
@@ -170,23 +230,171 @@ class TestModeActivity : AppCompatActivity() {
         body.addView(resultBox(c))
 
         when (i) {
+            // v3.8.29：远端更新自检从关于页移到这里，仍保留可测。
+            14 -> {
+                subTitle(c, "远端更新自检（配置下发 · 页面包 · 草稿预览）")
+                subMenu(c, body, "打开远端更新自检页") {
+                    startActivity(android.content.Intent(this, RemoteUpdateActivity::class.java))
+                }
+                subMenu(c, body, "说明") {
+                    setResult(listOf(
+                        "引导地址 / 验签密钥 / 后台 Token 三栏填好，点「跑完整链路」。",
+                        "服务端没起会写明卡在哪一步，不崩不白屏。",
+                        "这一项不再出现在关于本应用里。"))
+                }
+            }
+            15 -> {
+                subTitle(c, "在线服务与更新流程（真连服务器）")
+                subMenu(c, body, "检查更新 · 连接 → 下载 → 安装") { UpdateFlow.check(this) }
+                subMenu(c, body, "本地更新 · 下载成功，正在应用") { UpdateFlow.local(this) }
+                subMenu(c, body, "登录至在线服务 · 确认弹窗") {
+                    UpdateFlow.loginEntry(this) { setResult(listOf("登录流程已结束")) }
+                }
+                subMenu(c, body, "预览报错 9085 · 无法登录至在线服务") {
+                    ErrorDialogs.loginFailed(this)
+                }
+                subMenu(c, body, "预览进度弹窗（连接 / 下载条）") {
+                    val h = ProgressCard.show(this, UpdateFlow.MSG_CONNECT,
+                        listOf("请稍候，正在与在线服务建立连接。"))
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        h.determinate(true)
+                        h.message(UpdateFlow.MSG_DOWNLOAD)
+                        h.progress(46)
+                    }, 900L)
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        h.message(UpdateFlow.MSG_OK_RES)
+                        h.dismiss()
+                    }, 2200L)
+                }
+            }
+            12 -> {
+                subMenu(c, body, "预览「发现新版本」弹窗（四入口都能用）") {
+                    UpdateDialogs.show(this,
+                        UpdateDialogs.Info(
+                            oldVer = AppVer.DISPLAY,
+                            newVer = "${Prefs.resVersion().ifBlank { "由在线服务下发" }}",
+                            notes = "资源包可就地改皮肤、文案、源配置与节目单；涉及代码或权限请装新 APK。",
+                            stopAt = "由在线服务下发"
+                        ),
+                        onResource = {
+                            setResult(listOf("在线资源包服务未接入，已转本地选包，请选择 .zip"))
+                            ResourcePack.pick(this)
+                        },
+                        onInstall = { ResPack.pickApk(this) },
+                        onLocal = { ResourcePack.pick(this) }
+                    )
+                }
+                subMenu(c, body, "更新分流说明") {
+                    setResult(listOf(
+                        "资源包更新：新闻源 / 直播源 / 视频源 / 服务器地址 / EPG / 文案 / 皮肤",
+                        "安装包更新：原生代码 / 权限 / 新增组件（Android 限制）",
+                        "在线更新 = 资源包 + 安装包两条；服务未接入时资源包转本地选包",
+                        "手动更新 = 本地选资源包，无需重下安装包再打开",
+                        "选包不再限制 MIME：任何文件都能在系统列表里看见；也可用「从下载目录直接选包」完全绕开系统选择器",
+                        "不要解压：应用收的是未解压的 .zip 整包，散文件夹一律不认",
+                        "安装包更新 = 选 APK，版本低于当前主应用一律拒绝",
+                        "版本规则：升级任意放行；降级只准回历史三个版本或重要稳定版本",
+                        "主应用程序（APK）永不降级，回退只动资源包配置",
+                        "校验：包名、最低应用版本、主应用禁止降级、逐文件 SHA-256 完整性",
+                        "应用前整份备份，可一键回滚或回退到历史版本；应用后重跑轻量自检",
+                        "证书签名待在线服务下发公钥；当前是完整性校验"
+                    ))
+                }
+            }
+            13 -> {
+                subMenu(c, body, "生成并立即应用示例资源包（一键验全流程）") {
+                    val rep = ResPack.installSample(this)
+                    ResPack.present(this, rep)
+                    setResult(listOf("=== ${rep.title} ===") + rep.lines + listOf(
+                        "提示：回到直播页看节目单，已变成资源包下发的真数据"
+                    ))
+                }
+                subMenu(c, body, "生成示例资源包到下载目录（可自己改）") {
+                    val f = ResPack.makeSample(this)
+                    setResult(if (f == null) listOf("生成失败：无法写入下载目录")
+                    else listOf(
+                        "已生成：${f.absolutePath}",
+                        "大小：${f.length()} 字节",
+                        "文件选择器里浏览到应用下载目录即可选中",
+                        "也可以直接点上面「生成并立即应用」省掉这一步"
+                    ))
+                }
+                subMenu(c, body, "从下载目录直接选包（不经过系统选择器）") {
+                    ResPack.showLocalPicker(this)
+                }
+                subMenu(c, body, "查看放包目录（不用解压，直接放 .zip 整包）") {
+                    setResult(ResPack.packDirText(this) + listOf(
+                        "系统文件选择器扫不到包时，把 .zip 放进上面任一目录，再用上一项直接选。",
+                        "也可以先点「生成示例资源包到下载目录」，应用内闭环测试，无需往手机传文件。"))
+                }
+                subMenu(c, body, "从手机选择本地资源包（.zip）") { ResourcePack.pick(this) }
+                subMenu(c, body, "选择安装包更新（主应用只升不降）") { ResPack.pickApk(this) }
+                subMenu(c, body, "查看当前资源包状态") { setResult(ResPack.summary()) }
+                subMenu(c, body, "查看可回退版本（历史三个 + 稳定版）") {
+                    setResult(ResPack.historySummary() +
+                        ResPack.historyEntries().map { (_, label, hint) -> "$label — $hint" })
+                }
+                subMenu(c, body, "回退到历史版本（一键恢复，不用重新找包）") {
+                    val es = ResPack.historyEntries()
+                    val acts: List<Pair<String, () -> Unit>> = es.map { e ->
+                        val ver = e.first
+                        e.second to {
+                            val rep = ResPack.restoreHistory(this, ver)
+                            ResPack.present(this, rep)
+                            setResult(listOf("=== ${rep.title} ===") + rep.lines)
+                        }
+                    }
+                    ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "回退到历史版本",
+                        listOf("仅允许历史三个版本或重要稳定版本。",
+                            "主应用程序 ${AppVer.NAME} 不变，不会降级。"),
+                        acts + listOf("取消" to { }))
+                }
+                subMenu(c, body, "把已应用版本标记为重要稳定版本") {
+                    val cur = Prefs.resVersion()
+                    if (cur.isBlank()) setResult(listOf("当前没有已应用的资源包版本。"))
+                    else {
+                        val rep = ResPack.markStable(cur)
+                        ResPack.present(this, rep)
+                        setResult(listOf("=== ${rep.title} ===") + rep.lines + ResPack.historySummary())
+                    }
+                }
+                subMenu(c, body, "回滚上次资源包") {
+                    val rep = ResPack.rollback(this)
+                    ResPack.present(this, rep)
+                    setResult(listOf("=== ${rep.title} ===") + rep.lines)
+                }
+                subMenu(c, body, "资源包格式说明（manifest / 校验 / 能改什么）") {
+                    setResult(listOf(
+                        "manifest.json：package、res_version、min_app、files{名→sha256}",
+                        "可选：news_sources / live_sources / video_sources / epg / strings / theme / server .json",
+                        "能改：新闻源、直播源、视频源、服务器地址、EPG、文案、皮肤三色",
+                        "不能改：原生代码、权限、四大组件（必须走安装包更新）",
+                        "版本规则：升级任意放行；降级只准回历史三个版本或重要稳定版本",
+                        "主应用程序永不降级：包内指定更低 app_version 或 downgrade_app 一律拒绝",
+                        "校验：包名、最低版本、主应用禁止降级、逐文件 SHA-256、JSON 结构",
+                        "全部通过才写入；写入前整份备份，失败原样恢复",
+                        "当前是完整性校验，证书签名待在线服务下发公钥",
+                        "应用后：配置版本 +1、皮肤/文案缓存刷新、重跑轻量自检、记入历史"
+                    ))
+                }
+            }
             0 -> {
+                subMenu(c, body, "网络环境判定（WiFi / WAPI / VPN 内网 / 蓝牙 / 移动）") { showEnv(c) }
                 subMenu(c, body, "网络延迟检测测试") { showLatency() }
                 subMenu(c, body, "在线服务连接性测试") { showConnectivity() }
                 subMenu(c, body, "在线服务器预留配置") {
                     setResult(listOf(
                         "服务器 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置（预留位）"}",
-                        "说明   : 自检据此判定是否进入离线登录"
+                        "说明   : 自检据此判定是否使用本地账号"
                     ))
                     Dialogs.input(c, "在线服务器预留地址",
-                        "留空 = 未配置；只本地保存，不真连", Prefs.serverUrl()) { v ->
+                        "留空 = 未配置；保存到设置即应用", Prefs.serverUrl()) { v ->
                         Prefs.setServerUrl(v)
-                        setResult(listOf(
+                        applyNow(c,
                             "服务器 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置（预留位）"}",
-                            "状态   : 仅本地保存，不真连、不存凭证",
-                            "结论   : 下次启动自检会按此配置判定",
-                            "提示   : 接真服务端时替换 SelfCheck.check 的健康检查分支"
-                        ))
+                            "状态   : 已保存并立即应用",
+                            "结论   : 退出时按此配置重跑自检"
+                        )
                     }
                 }
             }
@@ -208,23 +416,29 @@ class TestModeActivity : AppCompatActivity() {
                 subMenu(c, body, "添加视频源") {
                     setResult(listOf("弹出输入框：填名称与地址"))
                     Dialogs.addSource(c) { name, url ->
-                        VideoSources.add(name, url)
-                        setResult(listOf(
-                            "已添加 : $name",
-                            "地址   : $url",
-                            "当前   : ${VideoSources.all().size} 个源",
-                            "结论   : OK / 视频页刷新后生效"
-                        ))
+                        when {
+                            name.isBlank() -> ErrorDialogs.emptyInput(c, "视频源名称")
+                            url.isBlank() -> ErrorDialogs.emptyInput(c, "视频源地址")
+                            else -> {
+                                VideoSources.add(name, url)
+                                applyNow(c,
+                                    "已添加 : $name",
+                                    "地址   : $url",
+                                    "当前   : ${VideoSources.all().size} 个源",
+                                    "结论   : OK / 视频页刷新后生效"
+                                )
+                            }
+                        }
                     }
                 }
                 subMenu(c, body, "删除最后一个视频源") {
                     val n = VideoSources.all().size
                     VideoSources.remove(n - 1)
-                    setResult(listOf("已删除最后一个", "当前 : ${VideoSources.all().size} 个源"))
+                    applyNow(c, "已删除最后一个", "当前 : ${VideoSources.all().size} 个源")
                 }
                 subMenu(c, body, "恢复默认视频源") {
                     VideoSources.reset()
-                    setResult(listOf("已恢复默认", "当前 : ${VideoSources.all().size} 个源"))
+                    applyNow(c, "已恢复默认", "当前 : ${VideoSources.all().size} 个源")
                 }
             }
             3 -> {
@@ -251,10 +465,10 @@ class TestModeActivity : AppCompatActivity() {
                 subMenu(c, body, "切换动画开关（跟手/降级）") {
                     Ui.Anim.enabled = !Ui.Anim.enabled
                     Prefs.setAnim(Ui.Anim.enabled)
-                    setResult(listOf(
+                    applyNow(c,
                         "动画效果 : ${if (Ui.Anim.enabled) "ON" else "OFF（静态降级）"}",
-                        "影响范围 : 字幕条 / 轮播 / 弹窗 / 列表错峰"
-                    ))
+                        "影响范围 : 字幕条 / 轮播 / 弹窗 / 列表错峰 / 页面入场"
+                    )
                 }
             }
             4 -> {
@@ -262,7 +476,7 @@ class TestModeActivity : AppCompatActivity() {
                     setResult(listOf("已触发：注册 → 发行中 → 已发行（两步渐出弹窗）"))
                     SelfCheck.notice(this@TestModeActivity, SelfCheck.LEVEL_YELLOW,
                         "账户已注册成功，UUID 正在发行中",
-                        listOf("正在为本地测试账号生成 UUID，请稍候。"),
+                        listOf("正在为本地账号生成 UUID，请稍候。"),
                         SelfCheck.CODE_LOGIN) {
                         SelfCheck.notice(this@TestModeActivity, SelfCheck.LEVEL_YELLOW,
                             "UUID 已发行完成",
@@ -283,11 +497,11 @@ class TestModeActivity : AppCompatActivity() {
                         "与主菜单状态同步"
                     ))
                 }
-                subMenu(c, body, "双重认证 TOTP 旁路入口") {
+                subMenu(c, body, "双重认证 TOTP 旁路入口（真二维码）") {
                     startActivity(Intent(c, TwoFactorTestActivity::class.java))
                     setResult(listOf(
                         "已进入黑色独立页（离线也能看全套）",
-                        "UI : 与主菜单在线版不是一套",
+                        "v22  : 绑定页为可扫描的标准 QR 码",
                         "页面 : 总览 / 绑定 / 验证 / 恢复码 / 登录 / 重绑"
                     ))
                 }
@@ -311,7 +525,7 @@ class TestModeActivity : AppCompatActivity() {
                 }
                 subMenu(c, body, "预览黄色弹窗 8082") {
                     SelfCheck.notice(this@TestModeActivity, SelfCheck.LEVEL_YELLOW,
-                        "进入离线登录",
+                        "使用本地账号",
                         listOf(SelfCheck.TXT_LOGIN_1, SelfCheck.TXT_LOGIN_2),
                         SelfCheck.CODE_LOGIN) { }
                     setResult(listOf("已触发 8082 预览"))
@@ -338,22 +552,22 @@ class TestModeActivity : AppCompatActivity() {
                 }
                 subMenu(c, body, "切换演示数据开关") {
                     val v = !Prefs.demoMode(); Prefs.setDemo(v)
-                    setResult(listOf("演示数据 : ${if (v) "ON" else "OFF"}", "结论 : OK"))
+                    applyNow(c, "演示数据 : ${if (v) "ON" else "OFF"}", "结论 : 已保存并立即应用")
                 }
             }
             6 -> {
                 setResult(listOf(
-                    "应用      : 拾闻 Classic v2.3",
+                    "应用      : 拾闻 Classic v2.5",
                     "测试密码  : ${Prefs.password()}",
                     "minSdk    : 23 (Android 6.0)",
                     "UI        : 独立黑色调试台，不复用主菜单",
-                    "网络      : 仅公开 https，不绕过访问控制",
-                    "视频源    : 可添加，属于测试项目",
-                    "2FA       : 旁路可进全套，离线主入口置灰"
+                    "方向      : 全版本锁定竖屏",
+                    "网络      : 仅 WiFi 内网 / WAPI 内网 / VPN 内网可播直播源",
+                    "三类源    : 新闻源 / 视频源 / 直播源均可添加",
+                    "2FA       : 绑定页已换真二维码"
                 ))
-                body.addView(Ui.button(c, "返回主菜单") {
-                    startActivity(Intent(this@TestModeActivity, MainActivity::class.java))
-                    finish()
+                body.addView(Ui.button(c, "退出测试模式（改过配置先自检）") {
+                    exitWithCheck()
                 }.apply {
                     setTextColor(Ui.GREEN)
                     background = Ui.rounded(Ui.PANEL, Ui.GREEN, 6, Ui.dp(c, 1))
@@ -363,10 +577,10 @@ class TestModeActivity : AppCompatActivity() {
                 })
             }
             7 -> {
-                subMenu(c, body, "专网敲门 · 10.31.3.10:28090") {
+                subMenu(c, body, "内网端点探测 · ${Intranet.LAN_HOST}:${Intranet.PROBE_PORT}") {
                     Intranet.detect(c) { ok ->
                         setResult(listOf(
-                            "结果     : ${if (ok) "内网可达（富士专网 / 局域网）" else "内网不可达"}",
+                            "结果     : ${if (ok) "内网可达（局域网 / VPN 内网）" else "内网不可达"}",
                             "耗时     : ${Intranet.lastProbeMs} ms",
                             "当前端点 : ${if (ok) "内网直连，DDNS 不碰" else "DDNS / 外网兜底"}",
                             "说明     : 不识别 VPN 名字，只看端口能不能连上"
@@ -379,14 +593,13 @@ class TestModeActivity : AppCompatActivity() {
                         mutableListOf<String>())
                     val left = java.util.concurrent.atomic.AtomicInteger(all.size)
                     all.forEach { ch ->
-                        val r = LiveSources.resolve(c, ch)
-                        if (!ch.enabled || !r.ok) {
-                            lines.add("${ch.typeLabel()} ${ch.name} : ${r.note}")
+                        if (!ch.enabled || ch.lanUrl.isBlank()) {
+                            lines.add("${ch.typeLabel()} ${ch.name} : 暂未接入")
                             if (left.decrementAndGet() == 0) {
                                 setResult(lines.sorted() + listOf("合计 : ${all.size} 个"))
                             }
                         } else {
-                            LiveProbe.check(r.url) { pr ->
+                            LiveProbe.check(ch.lanUrl) { pr ->
                                 lines.add("${ch.typeLabel()} ${ch.name} : ${pr.label()} · ${pr.note}")
                                 if (left.decrementAndGet() == 0) {
                                     setResult(lines.sorted() + listOf("合计 : ${all.size} 个"))
@@ -400,10 +613,10 @@ class TestModeActivity : AppCompatActivity() {
                         "填 DDNS 上转发的端口，留空 = 不映射", "25564") { v ->
                         val p = v.trim().toIntOrNull() ?: 0
                         Intranet.setWanPort(c, 28090, p)
-                        setResult(listOf(
+                        applyNow(c,
                             "28090 → ${if (p > 0) p else "未映射"}",
-                            "说明 : 内网不可达且有映射时才走 DDNS"
-                        ))
+                            "说明 : 内网不可达且有映射时才走 DDNS（新闻源用）"
+                        )
                     }
                 }
                 subMenu(c, body, "预览 8084「未能连接至内网」") {
@@ -424,6 +637,182 @@ class TestModeActivity : AppCompatActivity() {
                 subMenu(c, body, "看原始页面 · 富士高清 M3U8") {
                     showRaw(LiveSources.VIDEO_HD_URL)
                 }
+            }
+            // ---------- v22 新增 ----------
+            9 -> {
+                subMenu(c, body, "列出新闻源（RSS 订阅）") {
+                    val list = RssHub.sources()
+                    setResult(
+                        if (list.isEmpty()) listOf("暂无订阅源 · 点「添加新闻源」")
+                        else list.mapIndexed { k, s ->
+                            "${String.format("%02d", k + 1)} ${s.name} : ${s.url}"
+                        } + listOf("合计 : ${list.size} 个 · 保存即应用")
+                    )
+                }
+                subMenu(c, body, "添加新闻源") {
+                    Dialogs.addSource(c) { name, url ->
+                        when {
+                            name.isBlank() -> ErrorDialogs.emptyInput(c, "新闻源名称")
+                            url.isBlank() -> ErrorDialogs.emptyInput(c, "新闻源地址")
+                            !url.startsWith("http://") && !url.startsWith("https://") ->
+                                ErrorDialogs.invalidUrl(c, "新闻源地址")
+                            RssHub.sources().any { it.url == url.trim() } ->
+                                ErrorDialogs.duplicate(c, "该新闻源地址")
+                            else -> {
+                                val list = RssHub.sources()
+                                list.add(Src(name.trim(), url.trim()))
+                                RssHub.saveSources(list)
+                                applyNow(c,
+                                    "新闻源已添加并生效",
+                                    "名称 : $name",
+                                    "地址 : $url",
+                                    "当前 : ${RssHub.sources().size} 个",
+                                    "提示 : 下拉刷新首页即走新源"
+                                )
+                            }
+                        }
+                    }
+                }
+                subMenu(c, body, "删除最后一个新闻源") {
+                    val list = RssHub.sources()
+                    if (list.isEmpty()) {
+                        ErrorDialogs.emptyInput(c, "新闻源列表")
+                    } else {
+                        list.removeAt(list.size - 1)
+                        RssHub.saveSources(list)
+                        applyNow(c, "已删除并生效", "当前 : ${RssHub.sources().size} 个")
+                    }
+                }
+                subMenu(c, body, "恢复默认新闻源") {
+                    RssHub.saveSources(emptyList())
+                    applyNow(c, "已恢复默认", "当前 : ${RssHub.sources().size} 个")
+                }
+                subMenu(c, body, "抓取一次并统计正文缓存") {
+                    setResult(listOf("正在抓取新闻源…"))
+                    RssHub.refresh(c) { note ->
+                        val arts = RssHub.articleCache()
+                        setResult(listOf(
+                            "结果     : $note",
+                            "缓存条目 : ${arts.size} 条",
+                            "首页正文 : ${BodyCache.size()} 篇（预取缓存）",
+                            "说明     : 首页列表回来即后台预取前 4 条正文"
+                        ))
+                    }
+                }
+            }
+            10 -> {
+                subMenu(c, body, "列出直播源") {
+                    val list = LiveSources.all()
+                    setResult(list.mapIndexed { k, ch ->
+                        "${String.format("%02d", k + 1)} ${ch.typeLabel()} ${ch.name} : " +
+                            (if (ch.lanUrl.isBlank()) "暂未接入" else ch.lanUrl)
+                    } + listOf(
+                        "合计   : ${list.size} 个（内置 6 + 自定义 ${LiveSources.custom().size}）",
+                        "保存   : 立即应用，首页直播列表同步"
+                    ))
+                }
+                subMenu(c, body, "添加直播源 · 广播流") { addLiveDialog(c, true) }
+                subMenu(c, body, "添加直播源 · 视频流") { addLiveDialog(c, false) }
+                subMenu(c, body, "删除最后一个自定义直播源") {
+                    if (LiveSources.removeLast()) {
+                        applyNow(c, "已删除并生效", "当前自定义 : ${LiveSources.custom().size} 个")
+                    } else {
+                        ErrorDialogs.emptyInput(c, "自定义直播源列表")
+                    }
+                }
+                subMenu(c, body, "恢复默认直播源") {
+                    LiveSources.reset()
+                    applyNow(c, "已恢复默认", "当前自定义 : 0 个")
+                }
+                subMenu(c, body, "网络环境判定（WiFi / WAPI / VPN 内网 / 蓝牙 / 移动）") { showEnv(c) }
+                subMenu(c, body, "直播源真检测（是否开播）") {
+                    val all = LiveSources.all().filter { it.enabled && it.lanUrl.isNotBlank() }
+                    if (all.isEmpty()) {
+                        setResult(listOf("没有可检测的直播源"))
+                        return@subMenu
+                    }
+                    val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+                    val left = java.util.concurrent.atomic.AtomicInteger(all.size)
+                    all.forEach { ch ->
+                        LiveProbe.check(ch.lanUrl) { r ->
+                            lines.add("${ch.typeLabel()} ${ch.name} : ${r.label()} · ${r.note}")
+                            if (left.decrementAndGet() == 0) {
+                                setResult(lines.sorted() + listOf("合计 : ${all.size} 个"))
+                            }
+                        }
+                    }
+                }
+            }
+            11 -> {
+                subMenu(c, body, "在线服务器地址（预留）") {
+                    setResult(listOf(
+                        "当前 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置"}",
+                        "说明 : 只本地保存，不真连、不存凭证"
+                    ))
+                    Dialogs.input(c, "在线服务器预留地址",
+                        "留空 = 未配置；保存到设置即应用", Prefs.serverUrl()) { v ->
+                        Prefs.setServerUrl(v)
+                        applyNow(c,
+                            "服务器 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置（预留位）"}",
+                            "状态   : 已保存并立即应用",
+                            "自检   : 退出时会按此配置重跑"
+                        )
+                    }
+                }
+                subMenu(c, body, "登录接口地址（预留）") {
+                    Dialogs.input(c, "登录接口预留地址",
+                        "只存地址，服务端接入后替换 OnlineApi.login()", Prefs.loginApiUrl()) { v ->
+                        Prefs.setLoginApiUrl(v)
+                        applyNow(c,
+                            "登录接口 : ${Prefs.loginApiUrl().ifBlank { "未配置" }}",
+                            "状态     : 已保存并立即应用（占位，不真调）"
+                        )
+                    }
+                }
+                subMenu(c, body, "连接在线服务器（预留探测）") { probeServer(c) }
+                subMenu(c, body, "模拟登录接口调用（占位）") {
+                    setResult(listOf(
+                        "接口 : POST ${Prefs.loginApiUrl().ifBlank { "<未配置>" }}/login",
+                        "结果 : 占位成功（未发请求）",
+                        "说明 : 接真服务端时替换 OnlineApi.login() 分支"
+                    ))
+                }
+                subMenu(c, body, "重跑「初始化中」自检") {
+                    setResult(listOf("正在重新初始化…"))
+                    SelfCheck.check(this@TestModeActivity) { r ->
+                        AppState.applyResult(r)
+                        setResult(listOf(
+                            "网络连通 : ${if (r.networkOk) "OK" else "FAIL"}",
+                            "内网端点 : ${if (r.intranetOk) "可达" else "不可达"}",
+                            "在线服务 : ${if (r.onlineOk) "OK" else "未接入"}",
+                            "结论     : ${if (r.offline) "进入离线模式" else "全部通过"}",
+                            "提示     : 点退出时跑带「初始化中」框的完整自检"
+                        ))
+                    }
+                }
+                subMenu(c, body, "预览报错 8091 · 网络被拦") {
+                    ErrorDialogs.networkBlocked(c, NetEnv.quick(c))
+                    setResult(listOf("已触发 8091 · 当前 ${NetEnv.quick(c).label}"))
+                }
+                subMenu(c, body, "预览报错 8092 · 地址非法") {
+                    ErrorDialogs.invalidUrl(c, "直播地址")
+                    setResult(listOf("已触发 8092"))
+                }
+                subMenu(c, body, "预览报错 8093 · 服务器未配置") {
+                    ErrorDialogs.serverNotConfigured(c)
+                    setResult(listOf("已触发 8093"))
+                }
+                subMenu(c, body, "预览报错 8094 · 自检未通过") {
+                    ErrorDialogs.selfCheckFailed(
+                        c, SelfCheck.Result(false, true, false, "预览", false, false)
+                    )
+                    setResult(listOf("已触发 8094"))
+                }
+                subMenu(c, body, "预览报错 8095 · 空输入 / 重复") {
+                    ErrorDialogs.emptyInput(c, "新闻源名称")
+                    setResult(listOf("已触发 8095"))
+                }
+                subMenu(c, body, "退出测试模式（改过配置先自检）") { exitWithCheck() }
             }
         }
         put(scroll(c, body))
@@ -447,11 +836,14 @@ class TestModeActivity : AppCompatActivity() {
             background = Ui.rounded(Ui.PANEL, 0, 4)
             setPadding(Ui.dp(c, 10), 0, Ui.dp(c, 10), 0)
             setOnClickListener {
-                level = 2
-                crumb.text = "ROOT / ${String.format("%02d", which + 1)} / $label"
+                level = 3
+                val gname = groups.getOrNull(which)?.first ?: "测试"
+                crumb.text = "ROOT / $gname / $label"
                 action()
             }
         }
+        // v1.0 3.6：每个测试按钮都播报它干什么
+        A11y.tag(row, Talk.testButton(label, "待执行，双击运行"))
         body.addView(row)
         body.addView(Ui.space(c, 8))
     }
@@ -472,6 +864,11 @@ class TestModeActivity : AppCompatActivity() {
         return box
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        ResourcePack.onResult(this, requestCode, resultCode, data)
+    }
+
     private fun setResult(lines: List<String>) {
         val box = resultView ?: return
         val c = this as Context
@@ -488,6 +885,102 @@ class TestModeActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- v22：保存即应用 / 网络环境 / 三类源 / 接口预留 ----------
+
+    /** 配置保存后立刻生效：刷新运行时状态与结果面板，不退出测试模式。 */
+    private fun applyNow(c: Context, vararg lines: String) {
+        AppState.serverConfigured = Prefs.serverConfigured()
+        NetEnv.detect(c) { }
+        Intranet.detect(c) { }
+        setResult(lines.toList() + listOf(
+            "状态   : 已保存并立即应用（未退出测试模式）",
+            "退出   : 点返回 / 退出会重跑「初始化中」自检"
+        ))
+    }
+
+    private fun showEnv(c: Context) {
+        setResult(listOf("正在判定网络环境…"))
+        NetEnv.detect(c) { st ->
+            setResult(listOf(
+                "网络情况 : ${st.label}",
+                "传输     : VPN ${if (st.vpn) "是" else "否"} · WiFi ${if (st.wifi) "是" else "否"} · 移动 ${if (st.cellular) "是" else "否"}",
+                "内网端点 : ${if (st.lanReachable) "可达" else "不可达"} · ${Intranet.LAN_HOST}:${Intranet.PROBE_PORT}",
+                "连接方式 : ${st.connectLabel}",
+                "可否播放 : ${if (st.canPlay) "可用（内网直播源）" else "不可用"}",
+                "说明     : ${st.note}",
+                if (st.canPlay) "结论 : OK" else "原因 : ${st.blockReason}"
+            ))
+        }
+    }
+
+    private fun addLiveDialog(c: Context, audio: Boolean) {
+        Dialogs.addSource(c) { name, url ->
+            when {
+                name.isBlank() -> ErrorDialogs.emptyInput(c, "直播频道名")
+                url.isBlank() -> ErrorDialogs.emptyInput(c, "直播地址")
+                !url.startsWith("http://") && !url.startsWith("https://") ->
+                    ErrorDialogs.invalidUrl(c, "直播地址")
+                else -> {
+                    val kind = if (audio) LiveSources.Kind.AUDIO else LiveSources.Kind.VIDEO
+                    if (!LiveSources.add(name, kind, url)) {
+                        ErrorDialogs.duplicate(c, "该直播地址")
+                    } else {
+                        applyNow(c,
+                            "直播源已添加并生效",
+                            "类型 : ${if (audio) "广播流" else "视频流"}",
+                            "频道 : $name",
+                            "地址 : $url",
+                            "当前 : ${LiveSources.all().size} 个频道"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 只探可达性：不调用登录接口、不传凭证、不存 token。 */
+    private fun probeServer(c: Context) {
+        val url = Prefs.serverUrl()
+        if (url.isBlank()) {
+            ErrorDialogs.serverNotConfigured(c)
+            setResult(listOf("结论 : FAIL / 在线服务器未配置"))
+            return
+        }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            ErrorDialogs.invalidUrl(c, "在线服务器地址")
+            return
+        }
+        setResult(listOf("正在探测 $url …"))
+        netClient.newCall(Request.Builder().url(url).head()
+            .header("User-Agent", NewsSources.UA).build())
+            .enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    main.post {
+                        ErrorDialogs.show(c, ErrorDialogs.E_SELFCHECK, "连接在线服务器失败",
+                            "地址：$url\n网络不可达或超时。配置已保留，稍后可重试。")
+                        setResult(listOf(
+                            "目标 : $url", "结果 : FAIL / 不可达",
+                            "说明 : 只探可达性，未调用登录接口"
+                        ))
+                    }
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { r ->
+                        val code = r.code
+                        main.post {
+                            setResult(listOf(
+                                "目标     : $url",
+                                "状态码   : HTTP $code",
+                                "登录接口 : ${Prefs.loginApiUrl().ifBlank { "未配置（占位）" }}",
+                                "结论     : ${if (r.isSuccessful) "REACHABLE" else "WARN / 服务未就绪"}",
+                                "说明     : 仅探测可达性，未调用登录接口、不存凭证"
+                            ))
+                        }
+                    }
+                }
+            })
+    }
+
     // ---------- 真实检测 ----------
 
     private fun showLatency() {
@@ -496,7 +989,8 @@ class TestModeActivity : AppCompatActivity() {
         val targets = listOf(
             "中新网" to NewsSources.DOMESTIC_URL,
             "CGTN" to NewsSources.WORLD_URL,
-            "IMG团队" to "https://imgnews.cn/news.php"
+            "富士开发平台" to Intranet.FUJI_NEWS,
+            "静听年华个人主页" to Intranet.BLOG_LAN
         )
         val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
         var left = targets.size
@@ -534,7 +1028,7 @@ class TestModeActivity : AppCompatActivity() {
                 "服务器   : ${if (r.serverConfigured) "已配置 ${Prefs.serverUrl()}" else "未配置（预留位）"}",
                 "服务     : ${if (r.onlineOk) "REACHABLE" else "未接入 / OFFLINE"}",
                 "结论     : ${when {
-                    !r.serverConfigured -> "进入离线登录（服务器未配置）"
+                    !r.serverConfigured -> "使用本地账号（服务器未配置）"
                     r.offline -> "进入离线模式"
                     else -> "全部通过"
                 }}"
@@ -566,14 +1060,7 @@ class TestModeActivity : AppCompatActivity() {
             })
     }
 
-    private fun probeImg() {
-        setResult(listOf("正在请求 IMG团队网站 …"))
-        ImgHub.probe { code, note ->
-            setResult(listOf("状态码 : $code", "说明   : $note", "快照   : 3 篇全文已内置"))
-        }
-    }
-
-    // ---------- 返回栈 ----------
+    // ---------- 返回栈 / 退出自检 ----------
 
     /** 虚拟栏两个源逐条探连通 + 首行，用于确认页面结构。 */
     private fun probeHubs(c: Context) {
@@ -598,7 +1085,7 @@ class TestModeActivity : AppCompatActivity() {
         }
     }
 
-    /** 「看原始页面」：把前 14 行贴进结果框，方便你截图给我收紧解析规则。 */
+    /** 「看原始页面」：把前 14 行贴进结果框，方便收紧解析规则。 */
     private fun showRaw(url: String) {
         if (url.isBlank()) {
             setResult(listOf("地址为空 · 当前端点不可用"))
@@ -606,15 +1093,53 @@ class TestModeActivity : AppCompatActivity() {
         }
         Intranet.raw(url) { code, text ->
             val head = text.lines().take(14).map { it.take(110) }
-            setResult(listOf("HTTP $code", "URL : $url", "--- 前 14 行 ---") + head)
+            setResult(listOf(
+                "这是源站返回的原始 HTML / 播放列表，仅供排查抓取规则，不是给读者看的新闻内容。",
+                "怎么看：先看 HTTP 状态码是不是 200，再看下面有没有标题或 m3u8 地址。",
+                "HTTP : $code",
+                "URL  : $url",
+                "--- 原始内容前 14 行 ---"
+            ) + head)
         }
+    }
+
+    private fun configChanged(): Boolean = Prefs.configFingerprint() != enteredFingerprint
+
+    /** 改过配置后点退出：不直接走，先重跑「初始化中」那套完整启动自检。 */
+    private fun exitWithCheck() {
+        if (exiting) return
+        if (!configChanged()) {
+            exiting = true
+            finish()
+            return
+        }
+        exiting = true
+        showMenu()
+        SelfCheck.start(this@TestModeActivity) { r ->
+            if (isFinishing || isDestroyed) return@start
+            AppState.applyResult(r)
+            enteredFingerprint = Prefs.configFingerprint()
+            if (!r.networkOk || !r.intranetOk) {
+                ErrorDialogs.selfCheckFailed(this@TestModeActivity, r) { backToMain() }
+            } else {
+                backToMain()
+            }
+        }
+    }
+
+    private fun backToMain() {
+        val i = Intent(this@TestModeActivity, MainActivity::class.java)
+        i.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        startActivity(i)
+        finish()
     }
 
     private fun goBack() {
         when (level) {
-            2 -> showSub(which)
+            3 -> showDetail(detailIdx)
+            2 -> showGroup(which)
             1 -> showMenu()
-            else -> finish()
+            else -> if (exiting) return else exitWithCheck()
         }
     }
 

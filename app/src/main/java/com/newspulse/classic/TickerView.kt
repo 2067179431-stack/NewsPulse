@@ -15,7 +15,7 @@ import android.widget.LinearLayout
  * 电视新闻节目下面那种字幕条：
  *  - 左边固定标签「最新」；只有出现突发类内容时才切成橙红「突发」
  *  - 右边文字垂直轮播：当前条向上滚出、下一条从下面进，平滑不硬切
- *  - 标题过长时单行平滑跑马灯，不磕巴
+ *  - v3.0：长文字必须**完整滚完**才切下一条，不再用固定 4.2 秒硬切把字截断
  * 不做成独立栏目，也不抓成滚动新闻列表——它是首页精选里的一条字幕。
  */
 class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit) {
@@ -33,7 +33,7 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
         val lp = FrameLayout.LayoutParams(Ui.dp(c, 52), Ui.dp(c, 28), Gravity.START or Gravity.CENTER_VERTICAL)
         lp.setMargins(Ui.dp(c, 8), 0, 0, 0)
         layoutParams = lp
-        background = Ui.rounded(Ui.BRAND, 0, 6)
+        background = Ui.rounded(Ui.tickerLabelBg, 0, 6)
     }
 
     private val clip = FrameLayout(c).apply {
@@ -54,11 +54,11 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
     private var running = false
     private val main = Handler(Looper.getMainLooper())
 
+    /** 只负责「滚完一次 → 再进下一条」；下一次的延时由 scheduleNext 按字宽算。 */
     private val loop = object : Runnable {
         override fun run() {
             if (!running || !view.isAttachedToWindow || items.isEmpty()) return
             advance()
-            main.postDelayed(this, 4200L)
         }
     }
 
@@ -99,19 +99,19 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
         clip.addView(incoming)
         if (items.isEmpty()) {
             label.text = "最新"
-            label.background = Ui.rounded(Ui.BRAND, 0, 6)
+            label.background = Ui.rounded(Ui.tickerLabelBg, 0, 6)
             current.text = "正在获取实时内容…"
             return
         }
         paintCurrent()
-        if (!running) start()
+        if (!running) start() else scheduleNext()
     }
 
     private fun paintCurrent() {
         val it = items[index]
         label.text = if (it.type == Breaking.Type.BREAKING) "突发" else "最新"
         label.background = Ui.rounded(
-            if (it.type == Breaking.Type.BREAKING) Ui.RED else Ui.BRAND, 0, 6
+            if (it.type == Breaking.Type.BREAKING) Ui.RED else Ui.tickerLabelBg, 0, 6
         )
         current.text = it.text
         current.alpha = 1f
@@ -122,7 +122,8 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
     }
 
     private fun advance() {
-        if (items.size < 2) return
+        if (items.isEmpty()) return
+        if (items.size < 2) { scheduleNext(); return }
         val h = if (clip.height > 0) clip.height.toFloat() else Ui.dp(c, 44).toFloat()
         val nextIdx = (index + 1) % items.size
         val next = items[nextIdx]
@@ -135,6 +136,7 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
         if (!Ui.Anim.enabled) {
             index = nextIdx
             paintCurrent()
+            scheduleNext()
             return
         }
         val interp = DecelerateInterpolator(1.1f)
@@ -149,17 +151,35 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
                 index = nextIdx
                 label.text = if (next.type == Breaking.Type.BREAKING) "突发" else "最新"
                 label.background = Ui.rounded(
-                    if (next.type == Breaking.Type.BREAKING) Ui.RED else Ui.BRAND, 0, 6
+                    if (next.type == Breaking.Type.BREAKING) Ui.RED else Ui.tickerLabelBg, 0, 6
                 )
                 incoming.alpha = 0f
                 incoming.translationY = h
+                // 关键：等这一条完整滚完，再排下一次切换
+                scheduleNext()
             }.start()
+    }
+
+    /**
+     * 按当前条实际字数算停留时长：文字超出可见宽度的部分，按系统 marquee
+     * 约 30 px/s 走一个来回；再加首尾停留。长标题因此能滚完再走，短标题也不拖沓。
+     */
+    private fun scheduleNext() {
+        main.removeCallbacks(loop)
+        if (!running || items.isEmpty()) return
+        val it = items.getOrNull(index) ?: return
+        val textW = try { current.paint.measureText(it.text) } catch (_: Exception) { 0f }
+        val visibleW = if (clip.width > 0) clip.width.toFloat() else Ui.dp(c, 240).toFloat()
+        val overflow = (textW - visibleW).coerceAtLeast(0f)
+        val roundTripMs = if (overflow > 0f) ((overflow / 30f) * 2000L).toLong() else 0L
+        val dwell = (1600L + roundTripMs + 900L).coerceIn(2600L, 30000L)
+        main.postDelayed(loop, dwell)
     }
 
     fun start() {
         if (running || items.isEmpty()) return
         running = true
-        main.postDelayed(loop, 4200L)
+        scheduleNext()
     }
 
     fun stop() {

@@ -1,0 +1,74 @@
+NewsPulse v3.8.30 · 在线推送补丁
+=====================================
+
+【先说边界，别又以为能纯推】
+这批 bug 里，6 项是 Kotlin 行为逻辑（退出登录清状态、双账号读取、
+昵称/编号编辑、UUID 复制、信号实时联动、文案），数据包推不动，
+必须编译进 APK。本机无 Android SDK，生成不了 APK 二进制，
+所以还是要 Termux 编译一次 —— 但编译完【不用手动传包到手机】：
+push-to-server.sh 自动把 APK 推到飞牛并登记，手机点
+「检查更新 → 更新」就在线下载安装。这就是这回的「在线推送」。
+
+纯在线就能改的（不编译）：文案、信号采样周期、改名限次、
+登录态标签 —— 面板「配置下发」+ apply-config.sh 即可。
+
+【顺序】
+1) 服务端补丁：把 NewsPulse-Remote-Server-v2.1.zip 解压覆盖到
+   /vol2/1000/Server/newspulse-remote/（.env 别覆盖、data/ 保留）
+   docker restart newspulse-remote
+   只要重启，不用 recreate、不用改 yml（server.py 是 bind mount）
+
+2) Termux 编译新 APK：
+   unzip -o "$(ls -t /sdcard/Download/NewsPulse-v3.8.30*.zip | head -1)" -d ~ && \
+     bash ~/NewsPulse-v2.5/setup-termux.sh
+
+3) 推到服务端（Termux 里跑，需 openssh）：
+   cd ~/NewsPulse-v2.5 && bash push-to-server.sh
+   或手动把 app-debug.apk 复制成 NAS 上
+   data/updates/NewsPulse-v3.8.30.apk，再 SSH 跑：
+   cd /vol2/1000/Server/newspulse-remote && bash push.sh
+
+4) 手机：检查更新 → 点「更新」
+   走「正在连接至伺服器… → 下载条 → 下载完成，正在跳转至安装APK…」
+   装完即 3.8.30（CODE 27）。
+
+5) 配置纯在线生效：bash apply-config.sh（或面板「配置下发」→
+   保存草稿并发布 → 放量 100）。min_app=27，手机还是 3.8.29 时
+   /config 会被老 APK 拒载，但 APK 在线更新不受影响；装完 3.8.30 再发布即可。
+
+【这版修了什么】
+· 退出登录：清昵称/签名/头像墙纸/在线态/在线账号名，页面立刻回
+  Guest / 未登录，不再显示上一个人的信息；acc_* 注册资料保留可再登。
+· 双源读取：账户信息页「本地账号」「在线账号」并列，两路都能读；
+  未登录 Guest / 在线优先在线名 / 本地用本地名。
+· 文案：「已登录 · 本地账号」→「已登录」（账户页、我的页统一）。
+· 昵称可改（独立 display_nick，不动登录标识，改完仍能登进去）；
+  账号编号可改（服务器记账）；UUID 只能点一下复制，不能改。
+· 账号编号：一天 1 次、一月 3 次，服务端 UTC+8 记账，客户端不能绕过；
+  同编号不占次数；超限/未登录 → 9090 橙窗，原编号不变。
+  新增 /account/rename、/account/profile、/account/me。
+· 信号条实时：采样周期由 /config 下发（默认 8 秒，可在线调到 2 秒），
+  初始化播种也按真实 RTT 分档不再写死 6 格，网络切换强制立即重探；
+  服务断 → 0 格 + 细红杠，内部仍只判内网，两路不打架。
+· 深浅两套、长辈放大、视障/盲聋不渲染视觉：沿用既有框架，
+  文案与状态条颜色自动跟随，没单独重画。
+· 错误码 9090 归入橙色；弹窗仍用既有 NoticeCard 模板。
+
+【服务端 v2.1 新增】
+POST /account/rename     编号修改（服务器记账、返回 day_left/month_left）
+POST /account/profile    昵称同步（明确不上传墙纸及封面）
+GET  /account/me         资料 + 剩余次数
+面板「在线账号」多一列改名次数；endpoints 列表同步。
+v1 全部端点保留，3.8.28/3.8.29 的自检照样跑。
+
+【不动的东西】
+密钥、.env、docker-compose.yml、data/ 里账号/版本/审计、
+18080 端口、手机端三栏、面板 Token、顶栏与状态条布局、播放页。
+
+【验证】
+App 36 项静态全过（81 kt、68 XML、版本三处、Manifest、
+4 类历史编译错误专项、旧文案清零）；服务端 21 项端到端真跑
+（登录发令牌、首改成功、同日再改被拒、本月 3 次用尽被拒、
+昵称同步、/config 下发、APK 登记→检查→下载字节一致、
+页面包 SHA-256/HMAC 按 App 口径复算）。
+本机无 Android SDK，没真编译 —— 冒 e: 贴行号。

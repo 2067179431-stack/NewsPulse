@@ -11,7 +11,7 @@ object VideoSources {
 
     private fun defaults(): List<Src> = listOf(
         Src("历史节目 · 演示源", "local://demo/history"),
-        Src("架空城市频道", "https://imgnews.cn/news.php")
+        Src("架空城市频道 · 本地占位", "local://demo/fantasy")
     )
 
     fun all(): List<Src> {

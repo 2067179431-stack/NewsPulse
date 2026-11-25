@@ -54,6 +54,11 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         super.onCreate(savedInstanceState)
         Ui.applyNight(this)
         setContentView(R.layout.activity_main)
+        A11y.showSwitchNoticeIfAny(this)
+        // v3.2：长辈 / 盲人菜单点「新闻」「直播」时带 page，以前没读，一律回首页
+        page = intent.getStringExtra("page")?.takeIf {
+            it == "home" || it == "live" || it == "tip" || it == "mine"
+        } ?: "home"
 
         drawer = findViewById(R.id.drawer)
         content = findViewById(R.id.content)
@@ -70,6 +75,23 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         bottomTabs["tip"] = findViewById(R.id.tab_tip)
         bottomTabs["mine"] = findViewById(R.id.tab_mine)
         bottomTabs.forEach { (id, v) -> v.setOnClickListener { openPage(id) } }
+        if (A11y.elderLayout()) {
+            // v1.0 2.1：图标 48dp、文字 16sp、去掉未读红点
+            bottomTabs.forEach { (_, v) ->
+                v.minimumHeight = Ui.dp(this, 56)
+                if (v is android.view.ViewGroup) {
+                    for (i in 0 until v.childCount) {
+                        val child = v.getChildAt(i)
+                        if (child is android.widget.TextView) child.textSize = 16f
+                        if (child is android.widget.ImageView) {
+                            val lp = child.layoutParams
+                            lp.width = Ui.dp(this, 48); lp.height = Ui.dp(this, 48)
+                            child.layoutParams = lp
+                        }
+                    }
+                }
+            }
+        }
 
         stripTabs["featured"] = findViewById(R.id.tab_featured)
         stripTabs["virtual"] = findViewById(R.id.tab_virtual)
@@ -89,7 +111,20 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         findViewById<View>(R.id.menu_message).setOnClickListener { go("message") }
         findViewById<View>(R.id.menu_favorite).setOnClickListener { go("favorite") }
         findViewById<View>(R.id.menu_more).setOnClickListener { go("more") }
-        findViewById<View>(R.id.menu_settings).setOnClickListener { go("settings") }
+        // 系统设置直接进独立设置页，不再套主壳、不再弹「首页/直播/爆料/我的」那一层
+        findViewById<View>(R.id.menu_settings).setOnClickListener {
+            drawer.closeDrawer(GravityCompat.START)
+            startActivity(Intent(this, ListActivity::class.java)
+                .putExtra("kind", "settings").putExtra("title", "系统设置"))
+        }
+        findViewById<View>(R.id.menu_notice).setOnClickListener {
+            drawer.closeDrawer(GravityCompat.START)
+            ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "公告",
+                listOf(
+                    "当前版本 ${AppVer.DISPLAY}。",
+                    "本版本停用时间将由在线服务下发；停用后部分在线功能可能无法使用，本地浏览与收藏仍可照常使用。"
+                ), listOf("知道了" to { }))
+        }
         findViewById<View>(R.id.menu_test).setOnClickListener {
             drawer.closeDrawer(GravityCompat.START)
             openTest()
@@ -113,11 +148,15 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
 
         updateNightIcon()
         refreshHeader()
+        // v3.8.20：状态行由 A11y.attach 统一挂载，仅标准版 / 长辈版存在。
+        // 主壳走上面预留的 status_strip_slot，顶栏原控件一个不动。
         applySelfCheckResult()
 
         NetworkWatcher.start(this) { online ->
             AppState.online = online
             if (!online) AppState.serviceOnline = false
+            // v3.8.19：恢复联网立刻重判在线服务，修「断过一次就永远红」
+            ServiceStatus.refresh(this, force = true)
             syncWarnBar()
             if (online) triggerRefresh()   // 恢复联网 → 原地更新列表，不清空旧数据
         }
@@ -138,6 +177,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         refreshHeader()
         AppState.online = NetworkWatcher.isOnline(this)
         syncWarnBar()
+        // 登录 / 改完账户资料回来，我的页立刻重建，不再停留在旧状态
+        if (page == "mine") openPage("mine")
     }
 
     override fun onDestroy() {
@@ -154,7 +195,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         }
         if (page != "home") { openPage("home"); return }
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastBackAt < 2000L) { finish(); return }
+        if (now - lastBackAt < 2000L) { Ui.exit(this); return }
         lastBackAt = now
     }
 
@@ -230,11 +271,14 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     private fun showRefreshCard() {
         val card = refreshCard ?: return
         refreshHide?.let { card.removeCallbacks(it) }
+        val alreadyVisible = card.visibility == View.VISIBLE && card.alpha >= 0.99f
         card.animate().cancel()
         card.scaleX = 1f
         card.scaleY = 1f
         card.visibility = View.VISIBLE
         refreshRing?.start()
+        // 内容可以反复刷新，但卡片已经在场就不重播一次淡入
+        if (alreadyVisible) { card.alpha = 1f; return }
         Ui.fadeIn(card, 220L)
     }
 
@@ -289,46 +333,90 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         openPage(id)
     }
 
+    /**
+     * v3.4.3：主内容页（首页 / 直播 / 爆料）建一次就缓存复用。
+     * 之前每次点底部 Tab 或切栏目都 buildPage() 重建整棵 View 树，
+     * 轮播跳回第一张、字幕条重置、滚动位置丢失 —— 这就是「刷新整个」。
+     * 我的 / 设置 / 消息等状态页不缓存，保证登录态与开关状态回来就更新。
+     */
+    private val pageViews = HashMap<String, View>()
+    /** 当前已显示的页：同一次停留期间重复点同一个 Tab，只刷数据、不再播入场动画。 */
+    private var shownKey: String? = null
+    private fun cacheKey(id: String): String =
+        if (id == "home") "home:$strip" else id
+
     private fun openPage(id: String) {
+        val key = cacheKey(id)
+        val same = shownKey == key && content.childCount > 0
+        shownKey = key
         page = id
         highlightBottom(id)
-        tabstrip.visibility = if (id == "home") View.VISIBLE else View.GONE
+        tabstrip.visibility = if (id == "home" && !A11y.elderLayout()) View.VISIBLE else View.GONE
 
-        val view: View = buildPage()
-        val pageRefresher = HomePages.refresher(view)
-        // 只有 首页 / 直播 / 爆料 三页支持下拉刷新，其余页面直接放内容
-        val swipeEnabled = id == "home" || id == "live" || id == "tip"
-        val shown: View = if (swipeEnabled) {
-            SwipeRefreshLayout(this).apply {
-                // 存自身 tag，不要用 getChildAt(0)：内部还有 CircleView
-                tag = pageRefresher
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                setColorSchemeColors(Ui.GREEN, Ui.CYAN, Ui.BRAND)
-                setProgressBackgroundColorSchemeColor(Ui.surface)
-                addView(view)
-                setOnRefreshListener {
-                    // 不重建页面：调当前页的 Refresher，数据回来才结束刷新
-                    triggerRefresh()
+        // 同一页再点一次：内容可以重新刷新，动画不必要。
+        // 带下拉刷新的页调 Refresher 原地拉数据；状态页（我的/设置）仍重建内容以同步开关，
+        // 但下面的 enterPage 会被跳过，整页静态替换，不闪第二次。
+        if (same && content.getChildAt(0) is SwipeRefreshLayout) {
+            triggerRefresh()
+            return
+        }
+
+        val cacheable = (id == "home" || id == "live" || id == "tip") &&
+            !A11y.elderLayout()
+        // key 已在函数开头声明（shownKey 判定要用），这里不再重复声明。
+        val cached = if (cacheable) pageViews[key] else null
+        val shown: View = if (cached != null) cached else {
+            val view: View = buildPage()
+            val pageRefresher = HomePages.refresher(view)
+            // 只有 首页 / 直播 / 爆料 三页支持下拉刷新，其余页面直接放内容
+            val swipeEnabled = (id == "home" || id == "live" || id == "tip") &&
+                !A11y.elderLayout()
+            val made: View = if (swipeEnabled) {
+                SwipeRefreshLayout(this).apply {
+                    // 存自身 tag，不要用 getChildAt(0)：内部还有 CircleView
+                    tag = pageRefresher
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    setColorSchemeColors(Ui.GREEN, Ui.CYAN, Ui.BRAND_TEXT)
+                    setProgressBackgroundColorSchemeColor(Ui.surface)
+                    addView(view)
+                    setOnRefreshListener {
+                        // 不重建页面：调当前页的 Refresher，数据回来才结束刷新
+                        triggerRefresh()
+                    }
+                }
+            } else {
+                view.apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
                 }
             }
-        } else {
-            view.apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            }
+            if (cacheable) pageViews[key] = made
+            made
         }
         content.removeAllViews()
         content.addView(shown)
         attachRefreshCard()
-        Ui.fadeIn(content, 220L)
+        // v3.8.24：切到不同页才播一次入场；同页重复点击只静态替换内容。
+        if (!same) Ui.enterPage(content, 260L, key)
+        else {
+            content.animate().cancel()
+            content.alpha = 1f
+            content.translationY = 0f
+            shown.alpha = 1f
+        }
     }
 
-    private fun buildPage(): View = when (page) {
+    private fun buildPage(): View {
+        // v1.0 2.1：长辈模式整套布局重做，单独一套首页（去轮播 / 去多 Tab / 显式刷新）
+        if (A11y.elderLayout()) {
+            return ElderPages.home(this, { e -> openDetail(e) }) { triggerRefresh() }
+        }
+        return when (page) {
         "home" -> homeStripView(strip)
         "live" -> HomePages.liveChannels(this)
         "tip" -> HomePages.simpleList(this, HomePages.KIND_TIP)
@@ -339,6 +427,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         "notifications" -> HomePages.notifications(this)
         "more" -> HomePages.moreTools(this)
         else -> HomePages.featured(this)
+        }
     }
 
     private fun homeStripView(which: String): View = when (which) {
@@ -351,7 +440,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         strip = id
         stripTabs.forEach { (key, v) ->
             val active = key == id
-            v.setTextColor(if (active) Ui.BRAND else Ui.SUB)
+            v.setTextColor(if (active) Ui.BRAND_TEXT else Ui.SUB)
             v.paint.isFakeBoldText = active
             v.setBackgroundColor(if (active) Ui.chip else Ui.surface)
         }
@@ -359,6 +448,12 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     }
 
     private fun highlightBottom(id: String) {
+        // v1.0 3.2：底部导航每个 Tab 写死播报
+        val labels = mapOf("home" to "首页", "live" to "直播", "tip" to "爆料", "mine" to "我的")
+        bottomTabs.forEach { (key, v) ->
+            val hint = if (key == "live") "共 ${LiveSources.all().size} 个频道" else ""
+            A11y.tag(v, Talk.bottomTab(labels[key].orEmpty(), key == id, hint))
+        }
         bottomTabs.forEach { (key, v) ->
             val on = key == id
             v.isSelected = on
@@ -368,10 +463,10 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
                 val dot = v.getChildAt(2)
                 dot.visibility = if (on) View.VISIBLE else View.INVISIBLE
                 if (icon is android.widget.ImageView) {
-                    icon.setColorFilter(if (on) Ui.BRAND else Ui.SUB)
+                    icon.setColorFilter(if (on) Ui.BRAND_TEXT else Ui.SUB)
                 }
                 if (label is android.widget.TextView) {
-                    label.setTextColor(if (on) Ui.BRAND else Ui.SUB)
+                    label.setTextColor(if (on) Ui.BRAND_TEXT else Ui.SUB)
                 }
             }
         }
@@ -384,12 +479,9 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     }
 
     private fun switchNight() {
-        val target = !Prefs.isNight()
-        Prefs.setNight(target)
-        AppCompatDelegate.setDefaultNightMode(
-            if (target) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
-        )
-        recreate()
+        // v3.4.2：不再手动 recreate / 不再对 decorView 做带回调的 fadeOut。
+        // setDefaultNightMode 自己会重建所有页面，重复重建会闪崩。
+        Theme.toggle(this)
     }
 
     private fun updateNightIcon() {

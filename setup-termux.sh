@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Termux 手机端一键：SDK -> Gradle -> 构建 -> 拷出 APK
-# 用法：cd ~/NewsPulseClassic && bash setup-termux.sh
-# 前置：termux-change-repo 换好国内源 + pkg install openjdk-17 git wget unzip zip aapt aapt2
+# 用法：cd ~/NewsPulse-v2.5 && bash setup-termux.sh
+#      或从 zip 一条命令：unzip -o /sdcard/Download/NewsPulse-v3.3.zip -d ~ && bash ~/NewsPulse-v2.5/setup-termux.sh
+# 依赖缺什么自己装，不用手动 pkg install；只有全新 Termux 才需要先 termux-change-repo 换源。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -12,14 +13,26 @@ termux-wake-lock 2>/dev/null || true
 
 echo "========== 拾闻 Classic · Termux 一键 =========="
 
-echo "== 0/6 检查依赖 =="
-for c in java aapt2 wget unzip; do
-    command -v "$c" >/dev/null || {
-        echo "缺少 $c，先跑：pkg install -y openjdk-17 aapt2 wget unzip"
-        exit 1
-    }
+echo "== 0/6 检查依赖（缺什么自动装，不用手动敲） =="
+MISSING=0
+for c in java aapt2 wget unzip zip git; do
+    command -v "$c" >/dev/null || MISSING=1
 done
+if [ "$MISSING" = 1 ]; then
+    echo "  缺依赖，自动装：openjdk-17 aapt2 wget unzip zip git"
+    if command -v pkg >/dev/null; then
+        pkg install -y openjdk-17 aapt2 wget unzip zip git || {
+            echo "✗ 依赖装不上：先跑 termux-change-repo 换国内源，再重跑这条命令"
+            exit 1
+        }
+    else
+        echo "✗ 没找到 pkg，请在 Termux 里跑本脚本"
+        exit 1
+    fi
+fi
+command -v java >/dev/null || { echo "✗ java 仍不可用，把上面报错贴回来"; exit 1; }
 java -version 2>&1 | head -n1
+echo "  ✓ 依赖就绪"
 
 # 关键：Android cmdline-tools 的 sdkmanager 只认 JAVA_HOME，不认 PATH 里的 java。
 # Termux 里 java 能跑，但 sdkmanager 会报 "JAVA_HOME is not set"，必须显式导出。
@@ -102,10 +115,17 @@ fi
 export ANDROID_HOME="$SDK"
 export ANDROID_SDK_ROOT="$SDK"
 export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$PATH"
-yes | sdkmanager --licenses >/dev/null 2>&1 || true
-if ! sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"; then
-    echo "✗ SDK 组件安装失败，把上面这几行报错贴出来"
-    exit 1
+# 只加这一段：三个组件都装过了就跳过 sdkmanager 联网检查。
+# 旧脚本每次都跑一遍 Fetch remote repository，干等最久的就是这步；
+# 现在重编会秒过，并且下面照样有「✓ SDK 就绪」的显示，不会变成黑屏干等。
+if [ -d "$SDK/platform-tools" ] && [ -d "$SDK/platforms/android-34" ] && [ -d "$SDK/build-tools/34.0.0" ]; then
+    echo "  ✓ SDK 组件已装，跳过联网检查（秒过）"
+else
+    yes | sdkmanager --licenses >/dev/null 2>&1 || true
+    if ! sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"; then
+        echo "✗ SDK 组件安装失败，把上面这几行报错贴出来"
+        exit 1
+    fi
 fi
 echo "  ✓ SDK 就绪：$SDK"
 

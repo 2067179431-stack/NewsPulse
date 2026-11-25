@@ -13,7 +13,7 @@ import android.widget.TextView
  * 无左图标、无成片副标题、无行分隔线、无彩色大色块，靠留白分组。
  *
  * 安卓 6~9 没有系统实时模糊，也不新增依赖，所以用极淡的半透明叠层模拟毛玻璃质感，
- * 底色仍是全站纯深色。
+ * 底色仍是全站深色。
  */
 object LeanUi {
 
@@ -23,7 +23,7 @@ object LeanUi {
     private val GROUP_TITLE: Int get() = Ui.SUB
     val actionGreen: Int get() = if (Ui.night) Ui.GREEN else 0xFF15803D.toInt()
     fun glassFill(): Int = if (Ui.night) 0x14FFFFFF.toInt() else 0x0A000000.toInt()
-    private val LINK: Int get() = Ui.BRAND
+    private val LINK: Int get() = Ui.BRAND_TEXT
 
     fun page(c: Context): LinearLayout = Ui.vertical(c).apply {
         setBackgroundColor(Ui.WINDOW)
@@ -65,6 +65,8 @@ object LeanUi {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0)
             setOnClickListener { onClick() }
+            // v1.0 3.5：列表项完整朗读
+            A11y.tag(this, Talk.settingRow(label, value))
             addView(Ui.text(c, label, 16f, Ui.TEXT, true).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
@@ -75,6 +77,37 @@ object LeanUi {
             }
             addView(Ui.text(c, "  ›", 17f, ARROW))
         }
+
+    /**
+     * 可切换的设置行：副标题由 state() 现算，点完立刻就地刷新，
+     * 不再依赖那条永远看不见的 toast。与 row 视觉完全一致。
+     */
+    fun switchRow(
+        c: Context, label: String, state: () -> String, onToggle: () -> Unit
+    ): LinearLayout = Ui.horizontal(c).apply {
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 54)
+        )
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0)
+        addView(Ui.text(c, label, 16f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        })
+        val sub = Ui.text(c, state(), 12f, Ui.SUB, false, Gravity.END)
+        addView(sub)
+        addView(Ui.text(c, "  ›", 17f, ARROW))
+        A11y.tag(this, Talk.settingRow(label, state()))
+        setOnClickListener {
+            onToggle()
+            sub.text = state()
+            A11y.tag(this, Talk.settingRow(label, state()))
+            // v3.8.3：按真机要求，不再在页面顶部弹浮层提示。
+            // 视觉回执 = 本行副标题当场变；读屏回执 = 主动播报，不静默。
+            A11y.announce(null, "$label：" + state())
+        }
+    }
 
     /** 底部大按钮：整行居中白字，无箭头、无图标。 */
     fun action(c: Context, label: String, onClick: () -> Unit): TextView =
@@ -133,7 +166,7 @@ object LeanUi {
         setOnClickListener { onClick() }
         addView(ImageView(c).apply {
             setImageResource(iconRes)
-            setColorFilter(Ui.BRAND)
+            setColorFilter(Ui.BRAND_TEXT)
             val sz = Ui.dp(c, 20)
             layoutParams = LinearLayout.LayoutParams(sz, sz)
         })

@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * 本地测试账号体系：不连服务器、不存明文密码、不存任何远端凭证。
+ * 本地账号体系：不存明文密码；连上服务器后可上传为在线账号。
  * 登录标识支持「账号 / 用户名 / UUID」三种；注册后 UUID 延迟发行（演示流程）。
  * 头像与墙纸：4 套默认款 + 从系统文件选择器上传，随时一键更换，只存内部 filesDir。
  */
@@ -27,8 +27,41 @@ object Account {
     )
 
     fun isLoggedIn(): Boolean = Prefs.isLoggedIn()
-    fun displayName(): String = Prefs.accName().ifBlank { "Guest" }
+    /** v3.8.29：是否已登录在线服务。在线时「本地账号」相关行不显示。 */
+    fun isOnline(): Boolean = Prefs.onlineLoggedIn()
+    /**
+     * v3.8.30 双源读取：本地账号与在线账号都能读到，但退出登录后一律回默认。
+     * 未登录 → Guest；在线登录 → 在线账号名；本地登录 → 本地账号名。
+     * 旧实现只看 accName，退出后 acc_name 没清，就一直显示上一个人的名字。
+     */
+    fun displayName(): String = when {
+        !isLoggedIn() -> "Guest"
+        // v3.8.34：昵称是独立显示字段，在线登录也优先显示它，
+        // 在线账号名单独一行展示，不再把用户刚改的昵称盖掉。
+        Prefs.displayNick().isNotBlank() -> Prefs.displayNick()
+        isOnline() -> Prefs.onlineAccount().ifBlank { localDisplayName() }
+        else -> localDisplayName()
+    }
+    /** 本地那一路：优先显示昵称，再退回登录用户名，再退回老数据。 */
+    private fun localDisplayName(): String =
+        Prefs.displayNick().ifBlank {
+            Prefs.accName().ifBlank { Prefs.nickname().ifBlank { "Guest" } }
+        }
+    /** 本地账号名（登录标识），账户信息页「本地账号」这一行读它。 */
+    fun localName(): String = Prefs.accName().ifBlank { Prefs.nickname() }
+    /** 在线账号名（未登录在线服务时为空），账户信息页单独展示这一路。 */
+    fun onlineName(): String = if (isOnline()) Prefs.onlineAccount() else ""
+    /** 登录态文案统一，不再出现「已登录本地账号」。 */
+    fun statusText(): String = if (isLoggedIn()) "已登录" else "未登录"
     fun uuid(): String = Prefs.accUuid()
+    /** 昵称、账号编号可改；UUID 只读，只能复制，由 UI 层调用。 */
+    fun setNickname(v: String) {
+        val t = v.trim()
+        if (t.isEmpty()) return
+        // 只写显示昵称，不动 acc_name —— 账号 / 用户名 / UUID 仍可用原值登录。
+        Prefs.setDisplayNick(t)
+    }
+    fun setAccountNo(v: String) { Prefs.setAccAccount(v.trim()) }
 
     fun hash(pw: String): String = try {
         MessageDigest.getInstance("SHA-256").digest(pw.toByteArray())
@@ -64,8 +97,12 @@ object Account {
         return u
     }
 
-    /** 退出登录只切状态，账号资料留着，随时能再登录。 */
-    fun logout() { Prefs.setLoggedIn(false) }
+    /** 退出登录：两套登录态一起清，避免重启后又自判为已登录。 */
+    fun logout() {
+        // v3.8.30：一次清干净会话显示态，页面立刻回 Guest / 未登录，
+        // 但 acc_* 注册资料保留，可用原账号密码再登。
+        Prefs.logout()
+    }
 
     /** 注销：连本地账号资料一起清掉，之后必须重新注册。 */
     fun erase() { Prefs.eraseAccount() }
@@ -145,9 +182,9 @@ object Account {
         setPath(which, "")
     }
 
+    /** v3.8.31：全部页面统一读 SessionText，不再各写一套来源后缀。 */
     fun description(): String = when {
-        !isLoggedIn() -> "未登录 · 可登录或注册本地测试账号"
-        uuid().isBlank() -> "已登录 · UUID 发行中"
-        else -> "已登录 · 本地测试账号"
+        !isLoggedIn() -> "未登录 · 可登录或注册账号"
+        else -> SessionText.LOGGED
     }
 }

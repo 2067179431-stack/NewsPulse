@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.8.29：只允许把 cacheDir 里的在线更新包临时授权给系统安装器，不开放整个外部存储。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="online_update" path="." />
+</paths>

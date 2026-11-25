@@ -123,9 +123,10 @@ object NewsSources {
                     summary = note,
                     source = "拾闻",
                     date = "",
-                    paragraphs = listOf(note, "连上富士专网或配置 DDNS 端口映射后再下拉刷新。")
+                    paragraphs = listOf(note, "连上内网或配置 DDNS 端口映射后再下拉刷新。")
                 )), note)
             } else {
+                BodyCache.prefetch(list)
                 onDone(list, note)
             }
         }
@@ -154,6 +155,8 @@ object NewsSources {
                     if (parsed.isEmpty()) {
                         main.post { onDone(fallback, "源格式未识别 · 已回退本地内容") }
                     } else {
+                        // v22：首页渲染的同时后台预取前几条正文，点进详情不必再等一次抓取
+                        BodyCache.prefetch(parsed)
                         main.post { onDone(parsed, "${r.code} · 实时抓取 ${parsed.size} 条") }
                     }
                 }
@@ -214,6 +217,17 @@ object NewsSources {
                             // media 标签没给图时，从 description / content:encoded 里抽第一张
                             val finalImage = image.ifBlank { firstImage(desc, link) }
                             val cleanDesc = plain(desc).trim()
+                            // v22：content:encoded / description 里常自带完整 HTML 正文，
+                            // 旧版一律压成一段摘要，详情页就以为「没正文」而重新抓一次，
+                            // 站点一拒绝就只剩一句话。这里先把内嵌正文拆成段落。
+                            val inline = if (desc.contains("<p", true) || desc.contains("<br", true)) {
+                                FullText.parse(desc, link).paragraphs
+                            } else emptyList()
+                            val paragraphs = when {
+                                inline.size >= 2 -> inline
+                                cleanDesc.isBlank() -> emptyList()
+                                else -> listOf(cleanDesc)
+                            }
                             out.add(
                                 Entry(
                                     id = link.ifBlank { "$source:$title" },
@@ -223,9 +237,7 @@ object NewsSources {
                                     date = formatDate(date.trim()),
                                     link = link.trim(),
                                     imageUrl = finalImage,
-                                    // RSS 只提供摘要与原文链接，正文段落留空，详情页会明确标注
-                                    paragraphs = if (cleanDesc.isBlank()) emptyList()
-                                    else listOf(cleanDesc)
+                                    paragraphs = paragraphs
                                 )
                             )
                         }
@@ -241,32 +253,25 @@ object NewsSources {
         return out.distinctBy { it.id }
     }
 
-    /** 只接受 https；// 开头的协议相对地址补全；http 明文一律不加载。 */
-    fun absUrl(raw: String, base: String = ""): String {
-        val u = raw.trim().replace("&amp;", "&")
-        return when {
-            u.startsWith("https://") -> u
-            u.startsWith("//") -> "https:$u"
-            u.startsWith("/") -> {
-                val host = Regex("""https://[^/]+""").find(base)?.value
-                if (host.isNullOrBlank()) "" else host + u
-            }
-            else -> ""
-        }
-    }
+    /**
+     * v22：统一走 FullText.absUrl。
+     * 旧版只认 https，且相对路径一律丢弃 —— 内网 http 源与站点相对图片地址全被扔掉。
+     * 现在支持 http / https / // / 绝对路径 / 相对路径，明文仍受 NSC 白名单约束。
+     */
+    fun absUrl(raw: String, base: String = ""): String = FullText.absUrl(raw, base)
 
     /** 从 HTML 描述里抽第一张可用图片地址。 */
     fun firstImage(html: String, base: String = ""): String {
         val re = Regex("""<img[^>]+?(?:data-original|data-src|src)\s*=\s*["']([^"']+)["']""",
             RegexOption.IGNORE_CASE)
         for (m in re.findAll(html)) {
-            val u = absUrl(m.groupValues[1])
+            val u = absUrl(m.groupValues[1], base)
             if (u.isNotBlank()) return u
         }
-        // 有些源把图片放在 <a href> 或直接给图片 URL 文本
-        val direct = Regex("""https://[^\s"'<>]+\.(?:jpg|jpeg|png|webp)""",
+        // 有些源把图片放在 <a href> 或直接给图片 URL 文本（内网源是 http）
+        val direct = Regex("""https?://[^\s"'<>]+\.(?:jpg|jpeg|png|webp)""",
             RegexOption.IGNORE_CASE).find(html)?.value
-        return direct?.let { absUrl(it) }.orEmpty()
+        return direct?.let { absUrl(it, base) }.orEmpty()
     }
 
     private fun formatDate(raw: String): String {

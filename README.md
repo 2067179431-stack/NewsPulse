@@ -124,7 +124,7 @@ cd ~
 wget https://services.gradle.org/distributions/gradle-8.7-bin.zip
 unzip -q gradle-8.7-bin.zip -d $HOME
 
-cd ~/NewsPulseClassic
+cd ~/NewsPulse-v2.5
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 ~/gradle-8.7/bin/gradle wrapper --gradle-version 8.7   # 补上包里没放的 wrapper jar
 chmod +x gradlew
@@ -140,7 +140,7 @@ chmod +x gradlew
 ### 3.2 一条命令出签名包（推荐）
 
 ```bash
-cd ~/NewsPulseClassic
+cd ~/NewsPulse-v2.5
 bash setup-debian.sh
 ```
 
@@ -191,9 +191,15 @@ $ANDROID_HOME/build-tools/34.0.0/apksigner verify --verbose \
 
 顺序不能反：**先 zipalign 再签名**。签名后做对齐会破坏签名块。
 
-### 3.5 手机上也能拿到签名包：云编译
+### 3.5 手机上也能拿到签名包：云编译（v2.5 重新补齐）
 
-`.github/workflows/build.yml` 已经写好，推到 GitHub 后手动触发即可，产物在 Actions 的 artifact 里（默认保留 90 天）。
+部署文件 `.github/workflows/build.yml` 已随 v2.5 源码包补回并升级。推到 GitHub 后：
+**Actions → 拾闻 Classic v2.5 · 云编译出包 → Run workflow**，选 `both / release / debug` 即可；
+push 到 main/master 也会自动跑（只改 md 不触发）。产物在 Actions 的 artifact
+`NewsPulse-v2.5-APKs` 里（保留 90 天），文件名带 `NewsPulse-v2.5-` 前缀。
+
+工作流自己装 JDK 17 / SDK 34 / Build-Tools 34.0.0 / Gradle 8.7、补齐 `gradle-wrapper.jar`，
+首次构建会自动拉 `com.google.zxing:core:3.5.3`（v2.5 真二维码依赖），不需要本地装任何环境。
 
 正式发布前把密钥放进仓库 Secrets：
 
@@ -203,7 +209,10 @@ base64 -w0 keystore/newspulse-release.p12   # 输出填到 NP_KEYSTORE_BASE64
 #   NP_KEYSTORE_PASSWORD / NP_KEY_ALIAS（默认 newspulse）
 ```
 
-没配 Secret 时 CI 会用临时密钥补签，只适合自测，**不能用于发布**。
+未配置 Secret 时 CI 会使用临时密钥出包，仅适用于自测，**不适用于发布或覆盖升级**。
+`minSdk 23` 走 v1+v2 双签，产物会经 `apksigner verify` 校验。
+
+> 本地出包仍以 3.7 的 Termux 一条命令为主；云编译只是补回的备用通道，不用也行。
 
 ### 3.6 关于密钥的硬规矩
 
@@ -220,15 +229,25 @@ base64 -w0 keystore/newspulse-release.p12   # 输出填到 NP_KEYSTORE_BASE64
 - `settings.gradle` → 阿里云 public / google / gradle-plugin 优先，官方兜底
 - `setup-termux.sh` → **Gradle 发行版多源自动切换**（华为云 → 华为云备用域 → 腾讯云 → 官方）、自动装 SDK、补 wrapper jar、写 `aapt2FromMavenOverride`（用 Termux 的 arm64 aapt2，避开 x86_64 的 `Exec format error`）、限制内存、出 debug 包
 
+把 `NewsPulse-v2.5.zip` 放进 `/sdcard/Download/`，**就一条命令**（解压 + 出包一次做完）：
+
 ```bash
-cd ~/NewsPulseClassic
-bash setup-termux.sh
+unzip -o /sdcard/Download/NewsPulse-v2.5.zip -d ~ && bash ~/NewsPulse-v2.5/setup-termux.sh
 ```
 
-跑完去 `/sdcard/Download/NewsPulseClassic-debug.apk` 点安装。debug 包自带签名，不用碰密钥。
+已经解压过工程的话更短：
 
-> **手机上一条一条敲，别把多行粘成一行**。Termux 输入法容易把上一条尾巴和下一条连起来，变成 `aapt2 versioncd ~ && wget ...` 这种，命令就被吞了。用脚本就是为了避免这个。
-> 前置依赖：`pkg install -y openjdk-17 git wget unzip zip aapt aapt2`。
+```bash
+cd ~/NewsPulse-v2.5 && bash setup-termux.sh
+```
+
+跑完去 `/sdcard/Download/NewsPulseClassic-debug.apk` 点安装，或 `termux-open /sdcard/Download/NewsPulseClassic-debug.apk`。
+debug 包自带签名，不用碰密钥。
+
+> **只用 zip，不用额外下任何 .sh，不用先敲三条命令**。脚本会自己 `pkg install` 缺的依赖、
+> 自己 `termux-setup-storage`、自己 `termux-wake-lock`。
+> 只有**全新 Termux 从没换过源**时，才需要先跑一次 `termux-change-repo`（这是一次性环境设置，不是部署步骤）。
+> 手机上一条一行敲完回车，别把多行粘成一行。
 > 正式 release 签名仍建议放 Debian / Actions 做 —— Termux 上的 `zipalign` 是 x86_64 二进制，跑不动。
 
 **判断脚本有没有跑完**：看到 `✅ 完成！` 和 `已拷出` 才算完；只停在某一步就回 `$` 提示符 = 中途退出了，别以为好了。下载和 SDK 安装都显示进度、失败会给明确提示。
@@ -250,10 +269,16 @@ NewsPulseClassic/
 ├── gradlew / gradlew.bat
 ├── setup-debian.sh                 # Debian 一键：环境 + 密钥 + 签名包
 ├── setup-termux.sh                 # Termux 一键：SDK + 加速源 + debug 包
+├── go.sh                           # Termux 菜单总入口：纯英文名，按数字出包/提交
+├── 一键出包.sh                     # 总入口：找 zip → 解压 → 补依赖 → 出 APK
+├── 一键更新仓库.sh                 # 备份 → 覆盖 → commit → push 到 GitHub
+├── 接下来怎么操作.md               # 两条命令走完全流程 + 验收清单
+├── 本次改动说明.md                 # v2.5 逐条改动与默认口径
 ├── scripts/generate-keystore.sh    # keytool 生成 PKCS12 密钥
 ├── scripts/sign-apk.sh             # zipalign → apksigner sign → verify
-├── .github/workflows/build.yml     # 云编译 + 签名（手机端备选）
-├── app/build.gradle                # 含 signingConfigs.release
+├── .github/workflows/build.yml     # 部署文件：云编译 + 签名 + 上传 artifact
+├── .gitignore                      # 密钥 / local.properties / 构建产物
+├── app/build.gradle                # 含 signingConfigs.release + zxing core 3.5.3
 ├── app/src/main/
 │   ├── AndroidManifest.xml
 │   ├── java/com/newspulse/classic/
@@ -317,7 +342,7 @@ NewsPulseClassic/
 - [ ] 底四键：首页 / 直播 / 爆料 / 我的
 - [ ] 首页三栏：精选（最新播报条渐变渐出 + 轮播 + 国内 5 条 + 国外 5 条）、虚拟（轮播 + 新闻）、视频（历史节目三排）
 - [ ] 每栏底部左「刷新」右「查看更多」→ 完整列表页 → 点条目 → 详情正文页
-- [ ] 虚拟栏显示 IMG团队网站三篇真实文章；200 时实时抓全文，403/000 时自动回退快照
+> 旧 IMG 废案相关代码、数据与说明已整体移除（对方已作废、不再使用，继续保留属于违规使用）。
 - [ ] 抽屉：账号栏（默认头像/壁纸/Guest/默认签名/登录或注册）+ 消息/收藏/更多/设置/测试模式
 - [ ] 点「测试模式」输 `np@2019` → 整屏切到纯黑独立页（无靛蓝栏、无抽屉、无底栏）
 - [ ] 测试模式 6 个一级菜单，01 网络测试含延迟/连接性子项，每层都有返回
@@ -343,7 +368,6 @@ NewsPulseClassic/
 
 ---
 
-## 八、「虚拟」栏数据源：IMG团队网站
 
 ### 8.1 抓到了什么
 
@@ -357,8 +381,6 @@ NewsPulseClassic/
 
 页面结构（实测）：
 
-- 列表页 `https://imgnews.cn/news.php` —— 三条标题 + 日期，底部友情链接与版权
-- 详情页 `https://imgnews.cn/article.php?id=N` —— 标题、`发布时间`、`图片来源`、`新闻来源/来源`、若干 `<p>` 正文
 - **有效 id 不连续**：只有 `7 / 3 / 1`，其他 id 会回落到列表页
 - 首页 `?cat=1` 有导航：直播 / 新闻 / 往期 / 文创 / 关于我们，标语「看见世界」
 
@@ -366,12 +388,10 @@ NewsPulseClassic/
 
 ### 8.2 一个关键区别：403 是「服务器 IP」的，不一定是「手机」的
 
-从沙盒出口直连 `imgnews.cn`，所有路径都返回 `403 policy_default_denied`（站点前置策略层默认拒绝）。但**页面本身是公开的**：浏览器和页面解析服务能正常读到全部文字。手机 4G/WiFi 的出口 IP 与服务器机房不同，App 里用 OkHttp 直连**很可能能通**。
 
 所以先在你的真机上判一次：
 
 ```bash
-cd ~/NewsPulseClassic && bash scripts/probe-imgnews.sh
 ```
 
 - `200` → 实时抓取生效，虚拟栏自动更新
@@ -381,7 +401,6 @@ cd ~/NewsPulseClassic && bash scripts/probe-imgnews.sh
 
 ### 8.3 代码怎么落
 
-`app/src/main/java/com/newspulse/classic/ImgHub.kt`：
 
 - `refresh(context, onDone)` —— 抓 `news.php` 抽 `article.php?id=N` → 并发抓详情 → 宽容解析 `<h1>/<p>/发布时间/来源` → 与快照按 id 去重合并
 - `probe(onDone)` —— 给测试模式「新闻源测试」用，只报状态码与详情链接数
@@ -427,13 +446,11 @@ cd ~/NewsPulseClassic && bash scripts/probe-imgnews.sh
 - `DetailActivity.kt`：详情正文页（全文段落、收藏、原文链接）
 - `TestModeActivity.kt`：纯黑独立调试台，6 个一级菜单 + 子菜单 + 结果面板 + 返回栈
 
-### 9.4 数据源 · `NewsSources.kt` / `ImgHub.kt`
 
 | 栏目 | 源 | 失败回退 |
 | --- | --- | --- |
 | 国内新闻 | 中新网即时 RSS | 演示占位（标注「拾闻演示源」） |
 | 国外新闻 | CGTN World RSS | 演示占位 |
-| 虚拟 | IMG团队网站 `news.php` + `article.php?id=N` | 内置 3 篇全文快照 |
 | 最新播报条 | 国内 + 国际前几条 | 静态提示 |
 
 **不编造新闻**：站点只有 3 篇真文章时，列表按真实数量渲染，不足 5 条留「暂无更多内容」占位，等站方更新自动补上。
@@ -493,11 +510,9 @@ v7 在 Termux 真机编译报了 4 处 Kotlin 语法错误，已修：
 | 描述 HTML 里抽 `<img src>` / `data-src` / `data-original` | `NewsSources.firstImage` |
 | 协议相对 `//`、根相对 `/` 按原文域名补全，http 明文一律不加载 | `NewsSources.absUrl` |
 | 摘要上限 160 → 300 字，并作为段落进详情页 | `parseRss` |
-| IMG 详情页抽 `<img>`，快照补 `image_url` 字段 | `ImgHub` + `virtual_news.json` |
 | 详情页真正用 `ImageView` 显示图，不再只写一行 URL 文字 | `DetailActivity` |
 | 列表缩略图 / 轮播图有真图就加载，失败回退渐变色块 | `Ui.newsRow` / `Ui.carousel` |
 
-**诚实边界**：中新网 / CGTN 的 RSS 本身只提供标题 + 摘要 + 原文链接，**没有全文可抓**；详情页会明确标注「该来源为 RSS 摘要，完整内容请点查看原文」，不冒充全文、不去抓原站正文。IMG 团队网站三篇是站点公开正文，有完整段落。
 
 ### 10.3 自检不再一闪而过：最短 10 秒
 
@@ -744,7 +759,6 @@ v15 的 `Ui.borderedBox()` 把「独立渐变边框层」做成了 `MATCH_PARENT
 
 #### 1) 换源 + 专网选路
 
-- 虚拟栏 `imgnews.cn` 退役 → **富士开发平台**（纯外网固定 `netfujidevpro.e.zwz.hk/4/2`）
   + **静听年华个人博客**（内网 `10.31.3.10:28090` / DDNS `fuxinnas.sytes.net:25564`），
   两源合并成一条列表、每条标来源。
 - `Intranet.kt`：TCP 敲 `10.31.3.10:28090` 300ms。通 → 内网直连、DDNS 不碰；
@@ -963,3 +977,41 @@ v19 的减法页面把底色写死成纯深（`LeanUi.page` 里 `0xFF08090C`）�
   修掉图146 里签名/链接/徽章糊在亮紫底上的问题；徽章底改半透明白。
 
 静态校验 37 文件 / 8239 行、19 项硬约束全绿；仍未在真机编译，冒 `e:` 行按行号贴回。
+
+---
+
+### 11.20 v22 网络环境判定 + 直播详情重做
+
+本轮按「已知问题清单」落地，逐条对照见工程根目录 `本次改动说明.md`。
+
+- **方向锁定**：Manifest 全部 Activity 固定 `portrait`，转屏不再重建页面。
+- **网络判定**：新增 `NetEnv.kt` —— WiFi 内网 / WiFi 外网 / 移动数据 / VPN 专网 / 无网络；
+  直播源未开放外网访问，**只有 WiFi 内网、VPN 专网允许播放**，播放地址只用 `lanUrl`，
+  不再走 DDNS 外网兜底。专网仍按「内网端点可达」判定，不读 VPN 名字。
+- **直播详情重做**：频道名 / 当前状态 / 连接方式 / 状态情况（直播中·未播出·停机检修）/
+  连接状态（握手 ms · 首字节 ms）/ 三个按钮；「在本应用内打开」按广播流、视频流分两套 UI，
+  `PlayerActivity` 同步分两套（标题、频道卡、控制条、页脚）。
+- **首页正文**：新增 `BodyCache` 后台预取 + RSS 内嵌正文拆段 + `FullText` 相对 URL /
+  JSON-LD / meta 兜底；详情页先读缓存，抓不到仍保留摘要与原文链接。
+- **详情分享**：新增系统分享按钮，无接收应用时弹 8093。
+- **UI / 动画**：`Ui.enterPage` 统一入场、全站按钮回弹、状态字淡入、老设备仍可静态降级。
+- **身份验证器**：绑定页换成 ZXing 生成的**可扫描真二维码**（原示意矩阵扫不出来），
+  otpauth URI 中文转义，新增纯 Java 依赖 `com.google.zxing:core:3.5.3`。
+- **测试模式**：新闻源 / 视频源 / 直播源三类都可添加删除；登录接口与在线服务器地址留预留位与探测按钮；
+  配置保存即应用且**不退出测试模式**；改过配置后点退出会重跑「初始化中」完整自检；
+  新增 8091~8095 五个可交互报错弹窗。
+
+版本 `versionCode 7 / 2.5.0-network-live`。源码包不含构建产物，按 `setup-debian.sh` 出包即可；
+首次构建会多拉一个 zxing core。仍未真机编译，冒 `e:` 行按行号贴回。
+
+---
+
+### 11.20 补记：部署文件与一键脚本补齐
+
+- **部署文件 `.github/workflows/build.yml` 补回并升级**：手动触发 / push 自动跑，自装 JDK 17 + SDK 34 + Gradle 8.7、
+  补 wrapper jar、拉 zxing、按 Secrets 签名、`apksigner verify`、上传 `NewsPulse-v2.5-APKs` artifact（保留 90 天）。
+- 补回 `.gitignore`（密钥 / `local.properties` / 构建产物），3.5 云编译章节与目录结构同步更新。
+- 新增 `go.sh`（Termux 菜单总入口，纯英文文件名，手机上不用打中文）、`一键出包.sh`（本地出包）、
+  `一键更新仓库.sh`（备份 → 覆盖 → commit → push，支持带 token 的 remote）、`接下来怎么操作.md`。
+- 「一键更新仓库」已在模拟仓库完整跑通：134 文件入库、部署文件与 `.gitignore` 落地、`.git` 保留、无密钥产物。
+- 源码包依旧不含 APK 与二进制 wrapper jar；本机没有 Android SDK，**未真机编译**，冒 `e:` 行按行号贴回。

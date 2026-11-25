@@ -9,7 +9,13 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 
-/** 详情正文页：标题 / 来源 / 日期 / 全文段落 / 收藏 / 原文链接。 */
+/**
+ * 详情正文页（v22）：标题 / 来源 / 日期 / 全文段落 / 收藏 / 分享 / 原文链接。
+ *
+ * v22 两处改动：
+ *  - 首页 BodyCache 预取到的正文优先渲染，不用等进详情页再抓一次（修「首页没正文」）；
+ *  - 新增分享按钮，走系统分享面板；没有可接收应用时弹 8093，不再静默失败。
+ */
 class DetailActivity : AppCompatActivity() {
 
     private var entry: Entry? = null
@@ -20,6 +26,20 @@ class DetailActivity : AppCompatActivity() {
         entry = Entry.get(intent.extras)
         val e = entry
         val c = this as Context
+
+        // v1.0 2.4：长辈版正文页（20sp/1.6、只留返回+分享、底部上一条下一条、去互动区）
+        if (A11y.elderLayout()) {
+            val v = ElderPages.article(this, e,
+                { finish() }, { shareEntry() },
+                { next ->
+                    val b = Bundle()
+                    next.put(b)
+                    startActivity(Intent(this, DetailActivity::class.java).putExtras(b))
+                })
+            setContentView(v)
+            if (e != null) A11y.announce(v, Talk.articleTitle(e.title))
+            return
+        }
 
         val root = Ui.vertical(c).apply {
             setBackgroundColor(Ui.WINDOW)
@@ -40,7 +60,9 @@ class DetailActivity : AppCompatActivity() {
         if (e == null) {
             scrollBody.addView(Ui.text(c, "内容已失效，请返回重试", 14f, Ui.SUB))
         } else {
-            scrollBody.addView(Ui.text(c, FullText.plain(e!!.title), 20f, Ui.TEXT, true))
+            scrollBody.addView(Ui.text(c, FullText.plain(e!!.title), 20f, Ui.TEXT, true).apply {
+                A11y.tag(this, Talk.articleTitle(e!!.title))
+            })
             val meta = buildString {
                 if (e!!.source.isNotBlank()) append(e!!.source)
                 if (e!!.date.isNotBlank()) append("  ·  ").append(e!!.date)
@@ -65,6 +87,7 @@ class DetailActivity : AppCompatActivity() {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
                     background = Ui.thumbPlaceholder(e!!.id)
                 }
+                A11y.tag(img, Talk.image(null))
                 card.addView(img)
                 Ui.loadImage(e!!.imageUrl, img)
                 card.addView(Ui.text(c, "图片来源：${e!!.source}", 10f, Ui.SUB).apply {
@@ -77,7 +100,10 @@ class DetailActivity : AppCompatActivity() {
                 })
             }
 
-            val paragraphs = e!!.paragraphs.filter { it.isNotBlank() }
+            // v22：首页已经后台预取过正文时直接用缓存，不再重复抓一次
+            val cached = BodyCache.get(e!!.link)
+            val paragraphs = (cached?.paragraphs ?: e!!.paragraphs)
+                .filter { it.isNotBlank() }
             val bodyBox = Ui.vertical(c)
             card.addView(bodyBox)
 
@@ -91,8 +117,9 @@ class DetailActivity : AppCompatActivity() {
                         ))
                     }
                 } else {
-                    list.forEach { p ->
+                    list.forEachIndexed { i, p ->
                         bodyBox.addView(Ui.text(c, p, 14f, Ui.TEXT).apply {
+                            A11y.tag(this, Talk.articlePara(i + 1, list.size, p))
                             val lp = LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -108,7 +135,7 @@ class DetailActivity : AppCompatActivity() {
                 Ui.stagger(bodyBox, 45L)
             }
 
-            val needFull = e!!.link.isNotBlank() && e!!.paragraphs.size <= 1
+            val needFull = e!!.link.isNotBlank() && paragraphs.size <= 1 && cached == null
             renderBody(paragraphs, if (needFull) "正在获取完整正文…" else "")
             scrollBody.addView(card)
 
@@ -116,6 +143,7 @@ class DetailActivity : AppCompatActivity() {
             if (needFull) {
                 FullText.fetch(e!!.link) { b ->
                     if (b.ok && b.paragraphs.isNotEmpty()) {
+                        BodyCache.put(e!!.link, b)
                         renderBody(b.paragraphs, "")
                         // 抓到配图时补进正文（列表阶段没图或只有占位图）
                         if (b.images.isNotEmpty()) {
@@ -172,6 +200,14 @@ class DetailActivity : AppCompatActivity() {
             ).apply { setMargins(0, Ui.dp(c, 14), 0, Ui.dp(c, 8)) }
             scrollBody.addView(fav)
 
+            // v22：详情正文分享按钮
+            val share = Ui.button(c, "↗  分享这条新闻") { shareEntry() }
+            A11y.tag(share, Talk.share())
+            share.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)
+            ).apply { setMargins(0, 0, 0, Ui.dp(c, 8)) }
+            scrollBody.addView(share)
+
             if (e!!.link.startsWith("https://") || e!!.link.startsWith("http://")) {
                 val origin = Ui.button(c, "查看原文  ›") {
                     try {
@@ -195,17 +231,38 @@ class DetailActivity : AppCompatActivity() {
 
         root.addView(Ui.scroll(c, scrollBody))
         setContentView(root)
+        Ui.enterPage(root)
+    }
+
+    /** 分享标题 + 原文链接（无链接时退摘要），走系统 chooser。 */
+    private fun shareEntry() {
+        val e = entry ?: return
+        val text = buildString {
+            append(FullText.plain(e.title))
+            append('\n')
+            append(if (e.link.isNotBlank()) e.link else FullText.plain(e.summary))
+            append("\n—— 拾闻 Classic")
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, FullText.plain(e.title))
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            startActivity(Intent.createChooser(send, "分享到"))
+        } catch (_: Exception) {
+            ErrorDialogs.shareFailed(this)
+        }
     }
 
     private fun topBar(c: Context): LinearLayout = Ui.horizontal(c).apply {
-        setBackgroundColor(Ui.BRAND)
-        setPadding(Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10))
-        addView(Ui.text(c, "‹  返回", 15f, Ui.WHITE, true).apply {
-            setOnClickListener { finish() }
-        })
+        setBackgroundColor(Ui.topBarBg)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
+        addView(Ui.navBack(c))
         addView(Ui.text(c, "详情正文", 16f, Ui.WHITE, true, Gravity.CENTER).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        addView(Ui.navSpacer(c))
     }
-
 }

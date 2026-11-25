@@ -26,29 +26,37 @@ import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 启动自检：
- *  1) 网络连通状态  2) 设备能力支持情况  3) 在线服务可用性
- *  - 启动页上盖一个「不可关闭」的初始化框，只有边框呼吸闪烁，出结果（或 30 秒上限）后才渐出
- *  - 无网 → 橙框 8081「进入离线模式」；账号降级 → 黄框 8082「进入离线登录」
- *  - 设备能力缺失 → 黄框提示进入降级模式；红色 8083 只留给崩溃 / debug 通知
- *  - 所有弹窗淡入 → 停留 → 渐出，没有任何按钮
+ * 启动自检（v3.8.22 判定顺序）：
+ *  ① 物理层先判「到底连没连网络、连的是哪个网络」——纯本地，不发任何请求
+ *     一个网络都没连 → 直接跳过初始化：不展示初始化框、不跑 10 秒、不探测
+ *  ② 连了网络 → 才开始初始化，10 秒窗口内判定内网连没连、在线服务器连没连
+ *     结果回来就点灯；10 秒到点统一收口并分派提示
+ *  - 启动页上盖一个「不可关闭」的初始化框，只有边框呼吸闪烁，满 10 秒才渐出
+ *  - 分级（重排后）：绿 恢复正常 / 蓝 不重要 / 黄 重要 / 橙 特别重要 / 红 非常重要
+ *  - 8081「本地模式」= 黄；8082「使用本地账号」= 蓝；8083 崩溃 = 红
+ *  - 8084「未能连接至内网」与降级模式 = 黄；8091 类拦截 = 橙
+ *  - 卡面同模板，只有边框色 / 标题条色 / 对齐不同；文案逐字沿用原文
+ *  - 所有弹窗淡入 → 停留 → 渐出，遮罩、呼吸、停留全档一致，没有任何按钮
  *  - 老设备动画自动降级为静态显示
  */
 object SelfCheck {
 
-    const val CODE_OFFLINE = "8081"      // 橙
-    const val CODE_LOGIN = "8082"        // 黄：离线登录 / 能力降级
+    const val CODE_OFFLINE = "8081"      // 黄：进入离线模式
+    const val CODE_LOGIN = "8082"        // 蓝：进入本地账号 / 能力降级
     const val CODE_DEBUG = "8083"        // 红：崩溃 / debug 通知
     const val CODE_INTRANET = "8084"     // 黄：未能连接至内网
+    const val CODE_RECOVER = "8085"      // 绿：已恢复内网连接
+    const val CODE_EPG = "8086"          // 蓝：节目单暂未获取
 
     const val TXT_OFFLINE_1 = "暂时无法获取最新新闻与账号数据，相关更新会在下次连接在线服务器后同步。"
     const val TXT_OFFLINE_2 = "即使当前处于离线模式，本地浏览、收藏与稍后读仍可照常使用。"
     const val TXT_LOGIN_1 = "暂时无法完成在线账号登录，已为你启用本地登录。"
     const val TXT_LOGIN_2 = "本次的昵称、签名与收藏等变动，会在下次连上服务器后同步到账号；即使处于离线状态，你仍可照常使用本地功能。"
     const val TXT_DEGRADE = "您的设备目前暂不支持该功能，您将进入降级模式。部分功能将不可用，请您留意。"
-    const val TXT_INTRANET = "当前无法连接至内网，您可以尝试使用富士专网"
+    const val TXT_INTRANET = "当前无法连接至内网，您可以尝试连接 WiFi 内网、WAPI 内网或 VPN 内网"
 
     data class Result(
         val networkOk: Boolean,
@@ -70,14 +78,46 @@ object SelfCheck {
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
-    /** 一次完整启动流程：初始化框 → 自检 → 分派弹窗 → 进主界面。 */
+    /** 一次完整启动流程：先判物理网络 → 才决定是否初始化 → 分派弹窗 → 进主界面。 */
     fun start(activity: Activity, onFinish: (Result) -> Unit) {
         Ui.Anim.detect(activity)
+
+        // ① 物理层：到底连没连网络、连的是哪个网络。纯本地，不发任何请求。
+        val physical = network(activity)
+        val netLabel = try { NetEnv.quick(activity).label }
+                       catch (_: Exception) { "尚未判定" }
+
+        if (!physical) {
+            // 一个网络都没连 / 物理没有连接网络 → 直接跳过初始化。
+            // 不展示初始化框、不跑 10 秒、不敲内网、不发 /health。
+            ServiceStatus.skipOffline(netLabel)
+            val r = Result(false, capability(activity), false, "",
+                Prefs.serverConfigured(), false)
+            // 提示照走（本地模式 / 本地账号都带同一份状态句），直接进主界面。
+            main.post { dispatch(activity, r, onFinish) }
+            return
+        }
+
+        // v3.8.26：连网后先异步拉一次 /config，不占 10 秒窗口、不阻塞初始化。
+        // 下发的 server_url 写回 Prefs，服务灯与 /health 探测即改用新地址；
+        // 拉不到就用本地快照，什么都不会卡住。
+        val bootBase = Prefs.serverUrl()
+        if (bootBase.isNotBlank()) {
+            RemoteConfig.load(activity, bootBase, RemoteUpdate.uid(activity)) { cfg ->
+                if (cfg != null && cfg.serverUrl.isNotBlank() && cfg.serverUrl != bootBase) {
+                    Prefs.setServerUrl(cfg.serverUrl)
+                    ServiceStatus.refresh(activity, true)
+                }
+            }
+        }
+
+        // ② 连了网络 → 才开始初始化。10 秒窗口内判定内网 / 在线服务器到底连没连。
+        ServiceStatus.beginInit(netLabel)
         val dialog = initDialog(activity)
         dialog.show()
 
-        val startedAt = android.os.SystemClock.elapsedRealtime()
         val done = AtomicBoolean(false)
+        val latest = AtomicReference<Result?>(null)
         val finish = { r: Result ->
             if (done.compareAndSet(false, true)) {
                 val root = dialog.findViewById<View>(android.R.id.content) ?: dialog.window?.decorView
@@ -86,58 +126,63 @@ object SelfCheck {
             }
         }
 
-        // 30 秒硬上限：任何一项卡住都按离线兜底
-        val guard = Runnable {
-            finish(Result(false, capability(activity), false, "自检超时",
-                Prefs.serverConfigured(), Intranet.lanReachable))
-        }
-        main.postDelayed(guard, 30_000L)
+        // 结果一回来就点灯（10 秒内可见），但不提前关框、不提前进主界面。
+        check(activity) { r -> if (!done.get()) latest.set(r) }
 
-        check(activity) { r ->
-            main.removeCallbacks(guard)
-            // 结果再快也要把初始化框展示满 10 秒，加载条同步走完
-            val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
-            val wait = (MIN_CHECK_MS - elapsed).coerceAtLeast(0L)
-            main.postDelayed({ finish(r) }, wait)
-        }
+        // 10 秒到点统一收口：没回来的项一律按「没连上」，不再有 30 秒上限。
+        main.postDelayed({
+            val got = latest.get()
+            val r = got ?: kotlin.run {
+                ServiceStatus.seed(true, false, false,
+                    "10 秒内未取得检测结果，按未连接处理", netLabel)
+                Result(true, capability(activity), false, "",
+                    Prefs.serverConfigured(), false)
+            }
+            finish(r)
+        }, MIN_CHECK_MS)
     }
 
-    // ---------- 三项检测 ----------
+    // ---------- 10 秒窗口内的两项真检测 ----------
 
+    /**
+     * 只在「已经连上网络」之后调用（start 判过；这里再兜一层，供设置/测试模式手动自检）。
+     * 不再自己 beginInit —— 初始化全灭那一帧由 start 控制，没网时根本不进来。
+     */
     fun check(context: Context, onResult: (Result) -> Unit) {
-        // 专网判定：只敲 10.31.3.10:28090 一下，不识别 VPN 名字、不做任何绕过
-        Intranet.detect(context) { lanOk -> checkAfterProbe(context, lanOk, onResult) }
+        val netLabel = try { NetEnv.quick(context).label }
+                       catch (_: Exception) { "尚未判定" }
+        if (!network(context)) {
+            ServiceStatus.skipOffline(netLabel)
+            onResult(Result(false, capability(context), false, "",
+                Prefs.serverConfigured(), false))
+            return
+        }
+        // 内网：只敲 10.31.3.10:28090 一下，不识别 VPN 名字、不做任何绕过
+        Intranet.detect(context) { lanOk -> checkAfterProbe(context, lanOk, netLabel, onResult) }
     }
 
     private fun checkAfterProbe(
-        context: Context, lanOk: Boolean, onResult: (Result) -> Unit
+        context: Context, lanOk: Boolean, netLabel: String, onResult: (Result) -> Unit
     ) {
-        val networkOk = network(context)
         val capabilityOk = capability(context)
-        // 关键：先读「在线服务器是否已配置」这个预留位。
-        // 没配置 → 不假连、不探测自有服务，直接判定为未接入离线。
         val configured = Prefs.serverConfigured()
-        val degrade = if (!capabilityOk) "通知能力受限 / 动画已降级" else ""
 
-        if (!networkOk) {
-            onResult(Result(false, capabilityOk, false, degrade, configured, lanOk))
-            return
-        }
-
+        // 内部 / 在线各自点灯，互不牵连；信号追服务。
         if (!configured) {
-            // 服务器未配置：只做一次公开端点连通性探测确认「网是通的」，
-            // 但 onlineOk 仍为 false —— 没有服务器就不算在线服务可用。
-            probePublic { _ ->
-                // 预留位为空只走「进入离线登录」黄框，不再额外弹「进入降级模式」
-                onResult(Result(true, capabilityOk, false, "", configured, lanOk))
-            }
+            ServiceStatus.seed(true, lanOk, false, "在线服务器未配置", netLabel)
+            onResult(Result(true, capabilityOk, false, "", configured, lanOk))
             return
         }
-
-        // 已配置预留地址：这里仍不真连（没有服务端），只记录「已配置但未接入」。
-        // 接真服务器时把下面这段换成接口健康检查即可。
-        onResult(Result(true, capabilityOk, false,
-            "服务器已配置，服务尚未接入", configured, lanOk))
+        // 已配置：真发一次 /health（后台线程，避免主线程网络异常）
+        Thread {
+            val h = ServiceStatus.serverHealth()
+            ServiceStatus.seed(true, lanOk, h.first, h.third, netLabel, h.second)
+            main.post {
+                onResult(Result(true, capabilityOk, h.first,
+                    if (h.first) "" else "在线服务器已配置但当前连不上",
+                    configured, lanOk))
+            }
+        }.start()
     }
 
     private fun probePublic(onDone: (Boolean) -> Unit) {
@@ -228,6 +273,10 @@ object SelfCheck {
         band.addView(bottomLine)
         box.addView(band)
 
+        // v3.8.32：框里那条状态行删了。主界面本来就挂着同一条 StatusStrip，
+        // 初始化弹窗再内联一份是重复图标；用户明确说「以前本身就有了，不要再加一个」。
+        // 状态仍然由 ServiceStatus 驱动，只是不再画两遍。
+
         // 荧光绿加载条（轨道 + 无限滑动的填充块）
         val track = FrameLayout(c).apply {
             val lp = LinearLayout.LayoutParams(
@@ -311,15 +360,16 @@ object SelfCheck {
     // ---------- 分派：橙 → 黄 → 进主界面 ----------
 
     private fun dispatch(a: Activity, r: Result, onFinish: (Result) -> Unit) {
-        // 黄色「进入离线登录」看的是「服务器配没配置 / 能不能用」，不是单纯看网络
+        // 黄色「使用本地账号」看的是「服务器是否已配置 / 是否可用」，不是单纯看网络
         val afterIntranet: () -> Unit = {
             if (!r.onlineOk) {
                 val reason = if (!r.serverConfigured)
                     "在线服务器未配置（测试模式预留位）"
                 else
-                    "在线服务尚未接入"
-                notice(a, LEVEL_YELLOW, "进入离线登录",
-                    listOf(TXT_LOGIN_1, TXT_LOGIN_2, reason), CODE_LOGIN) {
+                    ServiceStatus.current.serviceNote.ifBlank { "在线服务尚未接入" }
+                notice(a, LEVEL_BLUE, "使用本地账号",
+                    listOf(TXT_LOGIN_1, TXT_LOGIN_2, reason,
+                        ServiceStatus.describe()), CODE_LOGIN) {
                     degradeIfNeeded(a, r, onFinish)
                 }
             } else {
@@ -338,8 +388,9 @@ object SelfCheck {
         }
 
         if (!r.networkOk) {
-            notice(a, LEVEL_ORANGE, "进入离线模式",
-                listOf(TXT_OFFLINE_1, TXT_OFFLINE_2), CODE_OFFLINE) { afterNetwork() }
+            notice(a, LEVEL_YELLOW, "进入离线模式",
+                listOf(TXT_OFFLINE_1, TXT_OFFLINE_2,
+                    ServiceStatus.describe()), CODE_OFFLINE) { afterNetwork() }
         } else {
             afterNetwork()
         }
@@ -348,81 +399,26 @@ object SelfCheck {
     private fun degradeIfNeeded(a: Activity, r: Result, onFinish: (Result) -> Unit) {
         if (!r.capabilityOk || r.degradeReason.isNotBlank()) {
             notice(a, LEVEL_YELLOW, "进入降级模式",
-                listOf(TXT_DEGRADE), CODE_LOGIN) { onFinish(r) }
+                listOf(TXT_DEGRADE, ServiceStatus.describe()),
+                CODE_LOGIN) { onFinish(r) }
         } else {
             onFinish(r)
         }
     }
 
-    const val LEVEL_ORANGE = 0
-    const val LEVEL_YELLOW = 1
-    const val LEVEL_RED = 2
+    // 保留原数值，新增两档；排序语义见文件头
+    const val LEVEL_ORANGE = 0   // 特别重要
+    const val LEVEL_YELLOW = 1   // 重要
+    const val LEVEL_RED = 2      // 非常重要
+    const val LEVEL_GREEN = 3    // 恢复正常（不算严重度）
+    const val LEVEL_BLUE = 4     // 不重要
 
-    /** 三色边框提醒弹窗：淡入 → 停留 → 自动渐出，无按钮、无「错误码」字样。 */
+    /** 五色边框提醒弹窗：与 8091~8095 报错弹窗共用 NoticeCard 同一模板。 */
     fun notice(
         a: Activity, level: Int, title: String, lines: List<String>,
         code: String, onGone: () -> Unit
     ) {
-        val c = a as Context
-        val (start, end, headColor, headText) = when (level) {
-            LEVEL_ORANGE -> listOf(Ui.ORANGE, Ui.AMBER, Ui.ORANGE, Ui.WHITE)
-            LEVEL_YELLOW -> listOf(Ui.YELLOW, 0xFFFFB300.toInt(), Ui.YELLOW, Ui.BLACK)
-            else -> listOf(Ui.RED, 0xFFFF7043.toInt(), Ui.RED, Ui.WHITE)
-        }
-
-        val (card, grad) = Ui.borderedBox(
-            c, Ui.surface, start, end, borderDp = 3
-        )
-        val cardBody = Ui.boxContent(card)
-        val head = Ui.text(c, title, 15f, headText, true).apply {
-            setBackgroundColor(headColor)
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        cardBody.addView(head)
-        val body = Ui.vertical(c).apply {
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 8))
-        }
-        lines.forEach { body.addView(Ui.text(c, it, 13f, Ui.TEXT)) }
-        val tag = Ui.text(c, code, 11f, Ui.SUB).apply {
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, Ui.dp(c, 12), 0, 0)
-            layoutParams = lp
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-        body.addView(tag)
-        cardBody.addView(body)
-
-        val overlay = FrameLayout(c).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(0x66000000)
-            val inner = FrameLayout.LayoutParams(
-                Ui.dp(c, 300), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-            )
-            inner.setMargins(Ui.dp(c, 24), 0, Ui.dp(c, 24), 0)
-            addView(card, inner)   // 显式传居中参数，卡片高度只随内容
-            elevation = 100f
-        }
-
-        val host = a.findViewById<ViewGroup>(android.R.id.content)
-        host.addView(overlay)
-        Ui.blinkBorder(card, grad, 1200L)   // 只有渐变边框呼吸
-        Ui.fadeIn(overlay, 320L)
-        main.postDelayed({
-            Ui.fadeOut(overlay, 520L) {
-                host.removeView(overlay)
-                onGone()
-            }
-        }, 3400L)
+        NoticeCard.show(a, level, title, lines, code, onGone)
     }
 
     /** 搜索框上方的橙色常驻警示条。状态位由自检结果自动填。 */

@@ -1,0 +1,18 @@
+{
+  "type": "column",
+  "pad": 12,
+  "bg": "#F6F7FB",
+  "a11y": "首页",
+  "children": [
+    { "type": "card", "title": "服务状态", "children": [
+      { "type": "text", "text": "内部：内网端点", "size": 14 },
+      { "type": "text", "text": "服务：在线服务", "size": 14 },
+      { "type": "divider" },
+      { "type": "text", "text": "信号随服务联动", "size": 12 }
+    ]},
+    { "type": "spacer", "h": 12 },
+    { "type": "card", "title": "新增示例页", "children": [
+      { "type": "text", "text": "这一页由数据包下发，不需要发 APK。", "size": 14 }
+    ]}
+  ]
+}

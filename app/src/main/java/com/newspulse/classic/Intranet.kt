@@ -16,9 +16,9 @@ import java.net.Socket
 import java.util.concurrent.TimeUnit
 
 /**
- * 富士专网 / 内网选路。
+ * 内网选路。
  *
- * 口径：专网不是梯子。普通应用读不出 VPN 名字，也不做任何识别或绕过。
+ * 口径：内网只按端点可达性判定。普通应用读不出 VPN 名字，也不做任何识别或绕过。
  * 唯一判定依据 = 「内网端点能不能连上」：TCP 敲 10.31.3.10:28090，300ms。
  *   通 → 内网直连，DDNS 完全不碰
  *   不通 → 走 DDNS（仅当该内网端口在可编辑映射表里配了外网端口）
@@ -100,7 +100,7 @@ object Intranet {
 
     /** 选路：内网通就用原地址；不通且有映射就换 DDNS；都没有则明确失败。 */
     fun resolve(c: Context, lanUrl: String): Resolved {
-        if (lanReachable) return Resolved(lanUrl, true, true, "内网直连 · 富士专网可达")
+        if (lanReachable) return Resolved(lanUrl, true, true, "内网直连 · 端点可达")
         val wan = wanUrl(c, lanUrl)
         if (wan.isNotBlank()) return Resolved(wan, false, true, "DDNS 兜底 · 未检测到内网")
         return Resolved("", false, false, "内网不可达 · 该端口暂无外网入口")

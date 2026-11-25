@@ -1,5 +1,6 @@
 package com.newspulse.classic
 
+import android.app.Activity
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
@@ -48,22 +49,124 @@ object Ui {
     const val BLACK = 0xFF000000.toInt()
     const val PANEL = 0xFF12141C.toInt()
 
-    /** 纯深色模式开关。开启后所有程序化界面都是深色，不只是 XML 布局。 */
+    /**
+     * 顶栏底色：浅色用品牌紫，深色必须跟着深色底走，不再是一整条亮紫。
+     * 之前深色下顶栏仍是亮紫，和下面的深底完全不搭 —— 这条就是修它。
+     */
+    val topBarBg: Int get() = themeColor("brand")
+        ?: if (night) 0xFF141821.toInt() else BRAND
+    val topBarDark: Int get() = if (night) 0xFF08090C.toInt() else BRAND_DARK
+    /** 品牌色用作文字 / 图标 / 边框时，深色必须提亮，否则深底深字看不见。 */
+    val BRAND_TEXT: Int get() = if (night) 0xFFA5B4FC.toInt() else BRAND
+    /** 字幕条「最新 / 突发」标签底色：两套都保证白字可读。 */
+    val tickerLabelBg: Int get() = if (night) 0xFF4338CA.toInt() else BRAND
+
+    /** 深色模式开关。开启后所有程序化界面都是深色，不只是 XML 布局。 */
     var night: Boolean = false
 
-    // 动态调色板：夜间 = 纯深色，日间 = 原来的 6~9 观感
+    // ================================================================
+    // v3.3 资源包皮肤覆盖：只有这三个主色允许热更，其余色板保持统一口径。
+    // 覆盖值来自 res_theme（JSON），装完 APK 后由本地资源包写入，无需重装。
+    // ================================================================
+    private var themeCache: org.json.JSONObject? = null
+    private var themeLoaded = false
+
+    fun reloadOverrides() { themeCache = null; themeLoaded = false }
+
+    private fun themeColor(key: String): Int? {
+        if (!themeLoaded) {
+            themeCache = try {
+                org.json.JSONObject(Prefs.themeOverride())
+            } catch (_: Exception) { org.json.JSONObject() }
+            themeLoaded = true
+        }
+        val v = themeCache?.optString(key, "").orEmpty()
+        if (!Regex("""^#[0-9a-fA-F]{6,8}$""").matches(v)) return null
+        return try { android.graphics.Color.parseColor(v) } catch (_: Exception) { null }
+    }
+
+    // ================================================================
+    // 统一文字 / 语义色板（v2.8 定稿，全工程只允许从这里取色）
+    //
+    //            浅色模式              深色模式              对比度（WCAG AA）
+    //  TEXT       #20222B              #F3F4F6               15:1 / 16:1
+    //  SUB        #5B6376              #C3CAD8                6.4:1 / 10:1
+    //  MUTED      #6B7280              #A9B2C3                4.8:1 /  7.4:1
+    //  ACCENT     #4338CA              #A5B4FC                7.0:1 /  8.3:1
+    //  OK         #15803D              #4ADE80                5.1:1 / 10:1
+    //  WARN       #B45309              #FFB74D                5.0:1 /  9.6:1
+    //  DANGER     #B91C1C              #FF8A80                6.5:1 /  8.1:1
+    //
+    // 规则：
+    //  1) 正文一律 TEXT，次要说明一律 SUB，时间戳/装饰字才用 MUTED；
+    //  2) 可点击文字一律 ACCENT，禁止再用品牌紫 #7C5CFF 当浅底文字（仅 3.9:1）；
+    //  3) 语义色（OK/WARN/DANGER）昼夜必须是不同色值，不能一套值两头用；
+    //  4) 彩色标题条上的文字由 A11y.onColor(bg) 按亮度自动选黑或白；
+    //  5) 视频画面 / 封面渐变属图片内容，不跟色板翻。
+    // ================================================================
     val TEXT: Int get() = if (night) 0xFFF3F4F6.toInt() else 0xFF20222B.toInt()
-    val SUB: Int get() = if (night) 0xFF9CA3AF.toInt() else 0xFF6B7280.toInt()
+    val SUB: Int get() = if (night) 0xFFC3CAD8.toInt() else 0xFF5B6376.toInt()
+    val MUTED: Int get() = if (night) 0xFFA9B2C3.toInt() else 0xFF6B7280.toInt()
+    val ACCENT: Int get() = themeColor("accent")
+        ?: if (night) 0xFFA5B4FC.toInt() else 0xFF4338CA.toInt()
+    val OK: Int get() = if (night) 0xFF4ADE80.toInt() else 0xFF15803D.toInt()
+    val WARN: Int get() = if (night) 0xFFFFB74D.toInt() else 0xFFB45309.toInt()
+    val DANGER: Int get() = if (night) 0xFFFF8A80.toInt() else 0xFFB91C1C.toInt()
+
     val DIVIDER: Int get() = if (night) 0xFF2A2F3A.toInt() else 0xFFE3E6EF.toInt()
     val WINDOW: Int get() = if (night) 0xFF08090C.toInt() else 0xFFF2F3F7.toInt()
     val surface: Int get() = if (night) 0xFF141821.toInt() else 0xFFFFFFFF.toInt()
     val chip: Int get() = if (night) 0xFF1C2333.toInt() else 0xFFEDEFFF.toInt()
     val shade: Int get() = if (night) 0xFF0D1017.toInt() else 0xFFF2F3F7.toInt()
+    val cardAlt: Int get() = if (night) 0xFF161B26.toInt() else 0xFFECEFF7.toInt()
+    val hintBg: Int get() = if (night) 0xFF3A2A10.toInt() else 0xFFFFF3D6.toInt()
+    val pageBg: Int get() = themeColor("pageBg")
+        ?: if (night) 0xFF0E1016.toInt() else 0xFFF7F8FC.toInt()
+    val coverFrame: Int get() = if (night) 0xFF171B29.toInt() else 0xFFE8E5F6.toInt()
+    val coverCore: Int get() = if (night) 0xFF2B2350.toInt() else 0xFFCFC6F2.toInt()
+    /** 按钮底色：两套都保证白字 ≥4.5:1。 */
+    val accentFill: Int get() = if (night) 0xFF7C5CFF.toInt() else 0xFF6D4DE0.toInt()
 
     fun applyNight(c: Context) { night = Prefs.isNight() }
 
     fun dp(c: Context, v: Int): Int =
         (v * c.resources.displayMetrics.density + 0.5f).toInt()
+
+    /**
+     * v3.4.3：所有「退出」统一走这里，页面关闭有转场动画。
+     * 之前各页都是裸 finish()，新版 UI 退出时直接硬切、没有任何动画。
+     */
+    fun exit(a: Activity) {
+        try {
+            a.finish()
+            a.overridePendingTransition(
+                android.R.anim.slide_in_left, android.R.anim.slide_out_right
+            )
+        } catch (_: Exception) { }
+    }
+
+    /** 只传 Context 的重载：自动 finish + 转场，调用点不必再写 { finish() }。 */
+    fun navBack(c: Context): TextView = navBack(c) {
+        val a = c as? Activity
+        if (a != null) exit(a)
+    }
+
+    fun navBack(c: Context, onClick: () -> Unit): TextView =
+        text(c, "‹  返回", 15f, WHITE, true).apply {
+            minimumWidth = dp(c, 88)
+            minimumHeight = dp(c, 48)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(c, 4), dp(c, 6), dp(c, 4), dp(c, 6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "返回上一页，双击返回。"
+            setOnClickListener { onClick() }
+        }
+
+    /** 顶栏右侧占位：与返回键等宽，让 weight=1 的标题真正居中。 */
+    fun navSpacer(c: Context): View = View(c).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(c, 88), 1)
+    }
 
     // ---------- 基础控件 ----------
 
@@ -72,11 +175,11 @@ object Ui {
         bold: Boolean = false, gravity: Int = Gravity.START
     ): TextView = TextView(c).apply {
         text = s
-        textSize = size
         setTextColor(color)
         setGravity(gravity)
-        if (bold) paint.isFakeBoldText = true
-        setLineSpacing(dp(c, 3).toFloat(), 1f)
+        // 全部文字统一过这一层：字号倍率 / 最小字号 / 真粗体 / 行距 /
+        // 强制不透明高对比 / 自动补完整朗读描述。三种界面形态一次覆盖。
+        A11y.styleText(this, size, bold)
     }
 
     /** 骨架占位：异步数据回来前显示「正在加载…」，别让用户以为没数据。 */
@@ -256,6 +359,20 @@ object Ui {
         return h
     }
 
+    /** v22：页面整体入场（淡入 + 轻微上移）。同一页 400ms 内重复调用只算一次。 */
+    fun enterPage(root: View, ms: Long = 300L, token: String = "page") {
+        if (!Anim.enabled || !Anim.shouldAnimate(root, token)) {
+            root.alpha = 1f
+            root.translationY = 0f
+            return
+        }
+        root.alpha = 0f
+        root.translationY = dp(root.context, 12).toFloat()
+        root.animate().alpha(1f).translationY(0f).setDuration(ms)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
+    }
+
     fun fadeIn(view: View, ms: Long = 320L, end: (() -> Unit)? = null) {
         if (!Anim.enabled) { view.alpha = 1f; end?.invoke(); return }
         view.alpha = 0f
@@ -282,8 +399,17 @@ object Ui {
         }, delayMs)
     }
 
-    /** 列表逐条错峰淡入：所有资料刷新都走这个，不再硬切。 */
+    /** 列表逐条错峰淡入：只在容器首次出现时播；之后内容刷新静态替换，不再闪一遍。 */
     fun stagger(container: LinearLayout, step: Long = 55L) {
+        if (!Anim.enabled || !Anim.firstStagger(container)) {
+            for (i in 0 until container.childCount) {
+                val v = container.getChildAt(i)
+                v.animate().cancel()
+                v.alpha = 1f
+                v.translationY = 0f
+            }
+            return
+        }
         for (i in 0 until container.childCount) {
             pop(container.getChildAt(i), i.toLong() * step)
         }
@@ -370,7 +496,8 @@ object Ui {
             background = rounded(chip, BRAND, 6, dp(c, 1))
             isClickable = true
             isFocusable = true
-            setOnClickListener { onClick() }
+            // v22：全站按钮统一带回弹，点击反馈不再硬跳
+            setOnClickListener { Motion.pop(this); onClick() }
         }
 
     /** 一条新闻：左缩略图 + 右侧两行标题与来源，点击进入详情。 */
@@ -384,6 +511,8 @@ object Ui {
         background = rounded(surface, 0, 6)
         setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10))
         elevation = dp(c, 1).toFloat()
+        // v1.0 3.2：新闻行完整朗读（有序号时由调用方覆盖）
+        A11y.tag(this, Talk.newsItem(0, 0, e.title, e.source, e.date))
 
         val thumb = ImageView(c).apply {
             layoutParams = LinearLayout.LayoutParams(dp(c, 62), dp(c, 52))
@@ -452,6 +581,8 @@ object Ui {
         val layerB = layer()
         root.addView(layerA)
         root.addView(layerB)
+        // v1.0 3.2：轮播图焦点文案写死
+        if (items.isNotEmpty()) A11y.tag(root, Talk.carousel(1, items.size, items[0].title))
 
         val shade = View(c).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -643,6 +774,30 @@ object Ui {
     /** 老设备动画降级开关：系统「减少动画」或 API<21 时关闭。 */
     object Anim {
         var enabled: Boolean = true
+
+        /** 同一 View、同一 token 400ms 内只播一次入场；重复调用直接静态落终态。 */
+        private val lastEnter = java.util.WeakHashMap<View, Pair<String, Long>>()
+        /** 列表容器首播过逐条动画后，内容刷新只静态显示，不再重放一遍。 */
+        private val staggered = java.util.WeakHashMap<View, Long>()
+
+        fun shouldAnimate(view: View, token: String): Boolean {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val prev = lastEnter[view]
+            lastEnter[view] = token to now
+            if (prev != null && prev.first == token && now - prev.second < 400L) {
+                view.animate().cancel()
+                view.alpha = 1f
+                view.translationY = 0f
+                return false
+            }
+            return true
+        }
+
+        fun firstStagger(container: View): Boolean = synchronized(staggered) {
+            if (staggered.containsKey(container)) false
+            else { staggered[container] = android.os.SystemClock.elapsedRealtime(); true }
+        }
+
         fun detect(c: Context) {
             enabled = android.os.Build.VERSION.SDK_INT >= 21 &&
                 android.provider.Settings.Global.getFloat(

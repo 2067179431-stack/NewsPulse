@@ -24,6 +24,7 @@ class SearchActivity : AppCompatActivity() {
     private lateinit var resultBox: LinearLayout
     private lateinit var countLine: android.widget.TextView
     private var all: List<Entry> = emptyList()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,16 +33,21 @@ class SearchActivity : AppCompatActivity() {
         val root = Ui.vertical(c).apply { setBackgroundColor(Ui.WINDOW) }
 
         val bar = Ui.horizontal(c).apply {
-            setBackgroundColor(Ui.BRAND)
-            setPadding(Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 12))
-            addView(Ui.text(c, "‹  返回", 15f, Ui.WHITE, true).apply {
-                setOnClickListener { finish() }
-            })
+            setBackgroundColor(Ui.topBarBg)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
+            addView(Ui.navBack(c))
             val edit = EditText(c).apply {
                 hint = "输入关键词，实时过滤"
                 setTextColor(Ui.WHITE)
-                setHintTextColor(0xFFD1D5FA.toInt())
+                setHintTextColor(0xFFE8E8FF.toInt())
                 textSize = 14f
+                // 明确单行文本输入：之前没设 singleLine，中文输入法会把后续字
+                // 当成换行/组合提交，看起来就像「只能搜一个字」
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                isFocusableInTouchMode = true
                 background = Ui.rounded(0x33FFFFFF, 0, 6)
                 setPadding(Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -94,13 +100,29 @@ class SearchActivity : AppCompatActivity() {
         renderHistory()
         filter("")
 
+        // 防抖：连续输入时只做过滤，停下 800ms 或按搜索键才记历史词，
+        // 避免每敲一个字都写 SharedPreferences + 重绘历史 chips 打断输入
+        val saveWord = Runnable {
+            val q = input.text.toString().trim()
+            if (q.isNotEmpty()) saveHistory(q)
+        }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 filter(s?.toString().orEmpty())
+                mainHandler.removeCallbacks(saveWord)
+                mainHandler.postDelayed(saveWord, 800L)
             }
         })
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                mainHandler.removeCallbacks(saveWord)
+                val q = input.text.toString().trim()
+                if (q.isNotEmpty()) saveHistory(q)
+                true
+            } else false
+        }
     }
 
     private fun collect(): List<Entry> {
@@ -139,7 +161,6 @@ class SearchActivity : AppCompatActivity() {
             resultBox.addView(Ui.newsRow(this, e) { openDetail(it) })
         }
         Ui.stagger(resultBox, 45L)
-        if (key.isNotEmpty() && list.isNotEmpty()) saveHistory(q.trim())
     }
 
     private fun openDetail(e: Entry) {
@@ -174,8 +195,8 @@ class SearchActivity : AppCompatActivity() {
             return
         }
         list.forEach { word ->
-            historyBox.addView(Ui.text(c, word, 11f, Ui.BRAND, false, Gravity.CENTER).apply {
-                background = Ui.rounded(Ui.chip, Ui.BRAND, 8, Ui.dp(c, 1))
+            historyBox.addView(Ui.text(c, word, 11f, Ui.BRAND_TEXT, false, Gravity.CENTER).apply {
+                background = Ui.rounded(Ui.chip, Ui.BRAND_TEXT, 8, Ui.dp(c, 1))
                 setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6))
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,

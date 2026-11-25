@@ -98,9 +98,16 @@ object Totp {
     }
 
     fun otpauthUri(secret: String, name: String): String {
-        val n = name.ifBlank { "Guest" }
-        return "otpauth://totp/NewsPulseClassic:$n" +
-            "?secret=$secret&issuer=NewsPulseClassic&algorithm=SHA1&digits=6&period=30"
+        // v22：昵称可能是中文 / 带空格，URI 里的 label 必须转义，
+        // 否则部分验证器（Google / Microsoft Authenticator）解析失败，扫码等于白扫。
+        val n = try {
+            java.net.URLEncoder.encode(name.ifBlank { "Guest" }, "UTF-8")
+        } catch (_: Exception) {
+            "Guest"
+        }
+        val issuer = "NewsPulseClassic"
+        return "otpauth://totp/$issuer:$n" +
+            "?secret=$secret&issuer=$issuer&algorithm=SHA1&digits=6&period=30"
     }
 
     fun newRecoveryCodes(): List<String> {

@@ -1,0 +1,23 @@
+# 密钥 = 应用身份，绝不进仓库
+keystore/
+*.jks
+*.keystore
+*.p12
+local.properties
+
+# 构建产物
+*.apk
+*.ap_
+build/
+.gradle/
+app/build/
+.cxx/
+.aligned.tmp.apk
+
+# 本地环境
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+.env

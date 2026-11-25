@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾闻 · 在线服务管理</title>
+<style>
+:root{--bg:#0f1117;--card:#171b26;--line:#2a3040;--txt:#e9ecf5;--sub:#98a2b8;
+--brand:#7c5cff;--ok:#3fd37a;--warn:#ffb74d;--err:#ff6b63;--blue:#4a90ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);
+font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:16px 22px;border-bottom:1px solid var(--line);
+background:linear-gradient(90deg,#241c52,#171b26);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:.5px}
+header .tag{font-size:11px;color:#c9c2ff;border:1px solid #5546a8;padding:2px 8px;border-radius:99px}
+header input{flex:1;max-width:320px;margin-left:auto;background:#0c0e14;border:1px solid var(--line);
+color:var(--txt);padding:8px 10px;border-radius:8px;font-size:12px}
+header button{background:var(--brand);border:0;color:#fff;padding:8px 14px;border-radius:8px;cursor:pointer}
+.wrap{display:flex;min-height:calc(100vh - 62px)}
+nav{width:190px;border-right:1px solid var(--line);padding:14px 10px;flex:none}
+nav a{display:block;padding:10px 12px;color:var(--sub);text-decoration:none;border-radius:8px;cursor:pointer;font-size:13px}
+nav a.on{background:#241c52;color:#e6e0ff}
+main{flex:1;padding:20px 24px;max-width:1180px}
+h2{font-size:16px;margin:0 0 14px}h3{font-size:13px;color:var(--sub);margin:20px 0 8px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.kpi b{display:block;font-size:22px;color:var(--ok);margin-top:4px}
+.kpi small{color:var(--sub)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button.act{background:#241c52;border:1px solid #4b3d9c;color:#e6e0ff;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:13px}
+button.act:hover{border-color:var(--brand)}
+button.g{background:#123a26;border-color:#1f7a4c;color:#b9f5d0}
+button.o{background:#3a2612;border-color:#8a5a1c;color:#ffd9a0}
+input,textarea,select{background:#0c0e14;border:1px solid var(--line);color:var(--txt);
+padding:8px 10px;border-radius:8px;font-size:13px;width:100%}
+textarea{min-height:220px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5}
+label{display:block;font-size:12px;color:var(--sub);margin-bottom:4px}
+.field{flex:1;min-width:170px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);color:var(--sub)}
+th{color:#c9c2ff;font-weight:600}
+pre{background:#0c0e14;border:1px solid var(--line);border-radius:8px;padding:12px;
+font-size:12px;overflow:auto;max-height:300px;color:#bfe6c8;margin:0}
+.hint{color:var(--sub);font-size:12px}
+.bad{color:var(--err)}.good{color:var(--ok)}.warn{color:var(--warn)}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;
+background:#241c52;color:#c9c2ff;margin-right:6px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>拾闻 · 在线服务</h1>
+  <span class="tag">v2 · 服务状态 / 发布管理</span>
+  <input id="token" type="password" placeholder="后台 Token（X-Admin-Token）">
+  <button onclick="saveToken()">保存</button>
+</header>
+<div class="wrap">
+<nav>
+  <a class="on" data-p="overview">总览 · 网络视图</a>
+  <a data-p="publish">页面发布</a>
+  <a data-p="config">配置下发</a>
+  <a data-p="update">更新包</a>
+  <a data-p="accounts">在线账号</a>
+  <a data-p="audit">审计日志</a>
+  <a data-p="help">说明</a>
+</nav>
+<main>
+  <div id="msg" class="hint"></div>
+
+  <section id="p-overview">
+    <h2>总览 · 链路视图</h2>
+    <div class="grid" id="kpis"></div>
+    <div class="panel">
+      <h3>最近请求（来源 IP / 路径 / 状态）</h3>
+      <table><thead><tr><th>时间</th><th>来源 IP</th><th>路径</th><th>状态</th><th>UA</th></tr></thead>
+      <tbody id="recent"></tbody></table>
+    </div>
+    <div class="panel">
+      <h3>当前端点</h3>
+      <div id="endpoints" class="hint"></div>
+    </div>
+  </section>
+
+  <section id="p-publish" class="hide">
+    <h2>页面发布</h2>
+    <div class="panel">
+      <div class="row">
+        <button class="act" onclick="loadDraft()">读取草稿</button>
+        <button class="act" onclick="validateDraft()">静态校验</button>
+        <button class="act" onclick="preview()">预览（不生效）</button>
+        <button class="act g" onclick="publish()">保存草稿并发布</button>
+      </div>
+      <h3>draft.json</h3>
+      <textarea id="draft" spellcheck="false"></textarea>
+      <div class="hint">改完点「保存草稿并发布」→ 版本挂为候选，再在下面放量到 100% 才生效。</div>
+    </div>
+    <div class="panel">
+      <h3>灰度 / 回滚</h3>
+      <div class="row">
+        <div class="field"><label>灰度百分比</label><input id="gray" type="number" min="0" max="100" value="100"></div>
+        <button class="act g" onclick="gray()">放量</button>
+        <button class="act o" onclick="rollback()">回滚上一版</button>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="act" onclick="versions()">查看版本与指针</button></div>
+      <pre id="versions"></pre>
+    </div>
+  </section>
+
+  <section id="p-config" class="hide">
+    <h2>配置下发</h2>
+    <div class="panel">
+      <div class="hint">配置写在草稿的 <b>config</b> 段里，发布后由 /config 下发到手机；
+      server_url 会被 App 写回，服务灯与信号格改用这个地址。</div>
+      <div class="row" style="margin-top:12px">
+        <div class="field"><label>server_url</label><input id="cfg_url" value="http://10.31.3.10:18080"></div>
+        <div class="field"><label>intranet_host</label><input id="cfg_host" value="10.31.3.10"></div>
+        <div class="field"><label>intranet_port</label><input id="cfg_port" type="number" value="28090"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="field"><label>min_app（填 versionCode 数字，当前 APK = 26）</label><input id="cfg_min" type="number" value="26"></div>
+        <div class="field"><label>ver</label><input id="cfg_ver" type="number" value="1"></div>
+        <div class="field"><label>功能开关（JSON）</label><input id="cfg_sw" value='{"online_login":true,"update":true}'></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="act g" onclick="writeConfig()">写入草稿 config 段</button></div>
+    </div>
+  </section>
+
+  <section id="p-update" class="hide">
+    <h2>更新包（检查更新 / 本地更新）</h2>
+    <div class="panel">
+      <div class="hint">把 <b>.zip 资源包</b> 或 <b>.apk 安装包</b> 放进飞牛的
+      <code>data/updates/</code> 目录，然后在这里登记。App 点「检查更新 → 更新」就会走
+      正在连接至伺服器… → 下载条 → 下载完成，正在安装 / 正在跳转至安装APK…</div>
+      <div class="row" style="margin-top:12px">
+        <div class="field"><label>文件名（放在 data/updates/ 下）</label><input id="up_file" placeholder="NewsPulse-资源包.zip"></div>
+        <div class="field"><label>类型</label><select id="up_kind"><option value="res">资源包 res</option><option value="apk">安装包 apk</option></select></div>
+        <div class="field"><label>版本</label><input id="up_ver" value="1.0.0"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="field"><label>更新说明</label><input id="up_notes" value="在线服务下发"></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label style="flex:none"><input id="up_has" type="checkbox" checked style="width:auto"> 启用下发</label>
+        <button class="act g" onclick="saveUpdate()">登记</button>
+        <button class="act" onclick="loadUpdate()">读取当前登记</button>
+      </div>
+      <pre id="up_meta"></pre>
+    </div>
+  </section>
+
+  <section id="p-accounts" class="hide">
+    <h2>在线账号</h2>
+    <div class="panel">
+      <div class="row"><button class="act" onclick="loadAccounts()">刷新</button></div>
+      <table><thead><tr><th>账号</th><th>UUID</th><th>登录次数</th><th>最后出现</th></tr></thead>
+      <tbody id="acc_rows"></tbody></table>
+      <div class="hint">不存密码、不存墙纸与封面；只存账号名、设备 UUID 与登录次数。</div>
+    </div>
+  </section>
+
+  <section id="p-audit" class="hide">
+    <h2>审计日志</h2>
+    <div class="panel"><div class="row"><button class="act" onclick="loadAudit()">刷新</button></div><pre id="audit"></pre></div>
+  </section>
+
+  <section id="p-help" class="hide">
+    <h2>这是什么面板</h2>
+    <div class="panel">
+      <p>这是 <b>服务状态 + 发布管理面板</b>，不是路由器那种网络配置面板。总览里那块「链路视图」
+      只显示服务端看到的来源 IP、路径与状态，用来回答「现在谁连着、走的是哪一路」；
+      改网络、DDNS、端口转发仍然在飞牛系统设置里做。</p>
+      <p>两种更新并存：<b>数据包</b>（页面 / 配置 / 资源包）从这儿发布，不用发 APK；
+      <b>安装包 APK</b> 也只能从这儿登记下载地址，但真正的原生能力、权限、四大组件只能跟 APK 整包更新。</p>
+      <p>内网测试用 <code>http://10.31.3.10:18080</code>（在 App 明文白名单里）；
+      上公网走 DDNS + HTTPS 反代，别把 18080 裸放公网。</p>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+// 手机一键登录：打开 /admin/#tk=<后台Token> 即自动写入并生效（hash 不会发到服务端）
+(function(){
+  const m=location.hash.match(/^#tk=([A-Za-z0-9]+)$/);
+  if(m){try{localStorage.setItem('np_token',m[1])}catch(e){}
+    try{history.replaceState(null,'',location.pathname)}catch(e){}}
+})();
+let TOKEN=localStorage.getItem('np_token')||'';
+$('token').value=TOKEN;
+function saveToken(){TOKEN=$('token').value.trim();localStorage.setItem('np_token',TOKEN);msg('Token 已保存');refresh()}
+function msg(t,bad){$('msg').textContent=t;$('msg').className=bad?'bad':'hint'}
+function api(path,opt={}){
+  opt.headers=Object.assign({'Content-Type':'application/json','X-Admin-Token':TOKEN},opt.headers||{});
+  return fetch(path,opt).then(async r=>{let j;try{j=await r.json()}catch(e){j={}}
+    if(r.status===401){msg('未授权：后台 Token 不对',true);throw new Error('401')}
+    return j});
+}
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
+  document.querySelectorAll('nav a').forEach(x=>x.classList.remove('on'));
+  a.classList.add('on');
+  document.querySelectorAll('main section').forEach(s=>s.classList.add('hide'));
+  $('p-'+a.dataset.p).classList.remove('hide');
+  if(a.dataset.p==='overview')refresh();
+  if(a.dataset.p==='update')loadUpdate();
+  if(a.dataset.p==='accounts')loadAccounts();
+  if(a.dataset.p==='audit')loadAudit();
+});
+function ts(t){return t?new Date(t*1000).toLocaleString('zh-CN'):'—'}
+function refresh(){api('/admin/api/status').then(j=>{
+  const k=[['服务','在线',j.ok?'good':'bad'],['运行秒数',j.uptime_s,''],
+    ['请求总数',j.requests,''],['登录/注册',j.auth,''],['检查更新',j.update_checks,''],
+    ['错误',j.errors,j.errors?'warn':''],['生效版本',j.active,''],['候选版本',j.candidate,''],
+    ['灰度 %',j.gray_percent,''],['历史版本',j.versions,''],['在线账号',j.accounts,'']];
+  $('kpis').innerHTML=k.map(x=>`<div class="kpi"><small>${x[0]}</small><b class="${x[2]}">${x[1]}</b></div>`).join('');
+  $('recent').innerHTML=(j.recent||[]).slice().reverse().map(r=>
+    `<tr><td>${ts(r.ts)}</td><td>${r.ip}</td><td>${r.path}</td><td class="${r.code>=400?'bad':'good'}">${r.code}</td><td>${r.ua||''}</td></tr>`).join('');
+  $('endpoints').innerHTML=(j.endpoints||[]).map(e=>`<span class="pill">${e}</span>`).join('');
+  msg('总览已刷新');
+}).catch(()=>{})}
+function loadDraft(){api('/admin/preview').then(j=>{$('draft').value=JSON.stringify(j,null,2);msg('草稿已读取')})}
+function post(path,body){return api(path,{method:'POST',body:JSON.stringify(body)})}
+function validateDraft(){let d;try{d=JSON.parse($('draft').value)}catch(e){msg('草稿 JSON 解析失败',true);return}
+  post('/admin/validate',{draft:d}).then(j=>msg(j.ok?'静态校验通过':'校验未通过：'+j.errors.join('；'),!j.ok))}
+function preview(){msg('预览只读取草稿、不写 active；下方文本框就是当前草稿内容。')}
+function publish(){let d;try{d=JSON.parse($('draft').value)}catch(e){msg('草稿 JSON 解析失败',true);return}
+  post('/admin/draft',d).then(j=>{
+    if(j.errors&&j.errors.length){msg('草稿有错：'+j.errors.join('；'),true);return}
+    return post('/admin/publish',{draft:d});
+  }).then(j=>{if(j)msg(j.published?'已发布为候选 v'+j.ver+'，请到灰度放量':'未发布',!j||!j.published)});}
+function gray(){post('/admin/gray',{percent:parseInt($('gray').value||'0')}).then(j=>msg('灰度 '+j.gray_percent+'%，active='+j.active))}
+function rollback(){post('/admin/rollback',{}).then(j=>msg('已回滚到 v'+j.active))}
+function versions(){api('/admin/versions').then(j=>{$('versions').textContent=JSON.stringify(j,null,2);msg('版本指针已读取')})}
+function writeConfig(){let d;try{d=JSON.parse($('draft').value)}catch(e){msg('先点「读取草稿」',true);return}
+  let sw={};try{sw=JSON.parse($('cfg_sw').value||'{}')}catch(e){msg('功能开关 JSON 不对',true);return}
+  d.config={ver:parseInt($('cfg_ver').value||'1'),server_url:$('cfg_url').value.trim(),
+    intranet_host:$('cfg_host').value.trim(),intranet_port:parseInt($('cfg_port').value||'28090'),
+    min_app:parseInt($('cfg_min').value||'26'),gray_percent:100,switches:sw};
+  $('draft').value=JSON.stringify(d,null,2);
+  post('/admin/draft',d).then(()=>msg('config 段已写入草稿，发布后生效'))}
+function loadUpdate(){api('/admin/api/update-meta').then(j=>{
+  $('up_meta').textContent=JSON.stringify(j,null,2);
+  $('up_file').value=j.file||'';$('up_kind').value=j.kind||'res';
+  $('up_ver').value=j.ver||'';$('up_notes').value=j.notes||'';
+  $('up_has').checked=!!j.has;})}
+function saveUpdate(){post('/admin/api/update-meta',{has:$('up_has').checked,kind:$('up_kind').value,
+  ver:$('up_ver').value,file:$('up_file').value.trim(),notes:$('up_notes').value})
+  .then(j=>msg(j.ok?'已登记':'登记失败：'+(j.err||''),!j.ok))}
+function loadAccounts(){api('/admin/api/accounts').then(j=>{
+  $('acc_rows').innerHTML=(j.accounts||[]).map(a=>
+    `<tr><td>${a.account}</td><td>${a.uuid}</td><td>${a.logins}</td><td>${ts(a.last_seen)}</td></tr>`).join('')||'<tr><td colspan="4">还没有在线账号</td></tr>';})}
+function loadAudit(){api('/admin/api/audit').then(j=>{$('audit').textContent=JSON.stringify(j.audit||[],null,2)})}
+loadDraft();
+</script>
+</body>
+</html>

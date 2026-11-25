@@ -1,0 +1,49 @@
+3.8.32 全套迭代（App + 服务端 + 面板 一起出，不再挤补丁）
+
+【这次真正改掉的四处】
+1. 初始化 10 秒窗口分段：0~5 秒状态行一律灰（三枚全灭 / 信号 0 格 /
+   读屏报「初始化检测中，暂时没有信号」）；探测哪怕 2 秒就回来，结果也先
+   存在 pending，第 6 秒才切成 current 点亮。10 秒弹窗照旧渐出。
+2. 初始化弹窗里那条重复状态行删掉 —— 主界面本来就挂 StatusStrip，
+   以前在框里又内联一份，等于一屏两个信号图标。
+3. ChoiceCard / ProgressCard 恢复灰色垫底（60% 半透黑）。之前被清成
+   全透明 0x00000000，弹窗浮在页面上没有背板；深浅两套共用这一层。
+4. 检查更新信息卡接入 stop_at：服务面板「配置下发」里设「本版本停止服务日期」，
+   /config 与 /update/check 一起下发，App 只在真有值时才显示
+   「注意:本版本将于 X 停止服务」，绝不编造日期。
+
+【链路变了：以后不用 SSH / scp / push-to-server.sh】
+Termux 编译出 apk（在手机下载目录）→ 手机或电脑浏览器打开
+http://10.31.3.10:18080/admin/ → 「更新包」页 选文件 → 上传并登记
+→ 上传完自动写 update_meta、自动放量、进审计 → 手机点「检查更新 → 更新」在线装。
+push-to-server.sh / push.sh 保留为兜底，不再是主路。
+
+【操作顺序】
+① 服务端（NAS，一次）
+   把 np-v22.zip 解压覆盖到 /vol2/1000/Server/newspulse-remote（就地覆盖，
+   .env 与 data/ 里账号版本都不动），然后 docker restart newspulse-remote
+   验：curl -s -H "X-Admin-Token: $(docker exec newspulse-remote printenv NP_ADMIN_TOKEN)" \
+        http://127.0.0.1:18080/admin/api/status | grep -o '/admin/api/upload'
+
+② App（Termux，一次）
+unzip -o "$(ls -t /sdcard/Download/NewsPulse-v3.8.32*.zip | head -1)" -d ~ && bash ~/NewsPulse-v2.5/setup-termux.sh
+   编完 apk 在 /sdcard/Download/NewsPulseClassic-debug.apk。
+   现在装着的 3.8.29/3.8.30 没有 REQUEST_INSTALL_PACKAGES，
+   所以【仍要手动装这一次】，装完去「设置 → 安装未知应用 → 允许本应用」。
+
+③ 之后全在面板
+   更新包页选那个 apk → 类型选 apk → 版本填 3.8.32 → 上传并登记。
+   手机上点检查更新 → 更新 → 下载条 → 跳转安装。以后都走这条。
+
+【服务端 v2.2 新增】
+POST /admin/api/upload        面板上传（Token 鉴权、raw 二进制、分块落盘、
+                              PK 魔数 + 扩展名白名单 + 100MB 上限、自动登记）
+GET/POST /admin/api/service-config   停用日期读取 / 设置
+/config 增加 service_stop_at；/update/check 增加 stop_at
+endpoints 列表同步；其余 v1/v2 端点、HMAC、灰度、账号、审计全保留。
+
+【没动】
+面板 Token、验签密钥、data/ 里账号/版本/审计、18080 端口、
+min_app（草稿 27，29≥27 兼容）、信号实时、编号限次、四套无障碍、播放页。
+
+本机无 Android SDK，App 没真编译。冒 e: 贴行号，我按行改。

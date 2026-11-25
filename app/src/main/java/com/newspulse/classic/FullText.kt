@@ -75,9 +75,18 @@ object FullText {
             .replace(Regex("(?is)<noscript[^>]*>.*?</noscript>"), " ")
 
         // 先试常见正文容器；命中就用容器内 HTML，没命中就整页
+        // v22：容器关键词扩到国内站常见的 articleBody / TRS_Editor / 微信 js_content 等，
+        // 并补一条 id 精确匹配，避免整页噪声被当成正文。
         val containers = listOf(
-            Regex("""(?is)<(?:div|article|section)[^>]+(?:id|class)\s*=\s*["'][^"']*(?:content|article|detail|zoom|paragraph|post-body|entry-content|news_txt|text_con)[^"']*["'][^>]*>(.*?)</(?:div|article|section)>"""),
-            Regex("""(?is)<article[^>]*>(.*?)</article>""")
+            Regex(
+                """(?is)<(?:div|article|section)[^>]+(?:id|class)\s*=\s*["'][^"']*(?:content|article|detail|zoom|paragraph|post-body|entry-content|news_txt|text_con|articleBody|contentText|TRS_Editor|article-content|detail-content|news-content|post_text|main-body|rich_media_content|js_content)[^"']*["'][^>]*>(.*?)</(?:div|article|section)>""",
+                RegexOption.IGNORE_CASE
+            ),
+            Regex("""(?is)<article[^>]*>(.*?)</article>"""),
+            Regex(
+                """(?is)<(?:div|section)[^>]+id\s*=\s*["'](?:content|main|article|artibody)["'][^>]*>(.*?)</(?:div|section)>""",
+                RegexOption.IGNORE_CASE
+            )
         )
         var scope = clean
         for (re in containers) {
@@ -123,10 +132,40 @@ object FullText {
             .take(6)
             .toList()
 
+        // v22 兜底 ①：不少新闻站把正文只放在 LD+JSON 的 articleBody 里，
+        // 页面上没有 <p>，旧版就抓不到。这里解出来按空行切段。
+        val ld = Regex("""(?is)"articleBody"\s*:\s*"((?:\\.|[^"\\])*)""")
+            .find(clean)?.groupValues?.get(1).orEmpty()
+        val ldParagraphs = if (ld.isBlank()) emptyList() else ld
+            .replace(Regex("""\\n\\n|\\n|\n{2,}"""), " NPBRK ")
+            .replace("\\\"", "\"")
+            .replace("\\/", "/")
+            .split("NPBRK")
+            .map { plain(it) }
+            .filter { it.length >= 12 && !isFooter(it) }
+            .distinct()
+            .take(30)
+
+        // v22 兜底 ②：连 JSON-LD 都没有时，用 og:description / description 顶一段，
+        // 详情页至少是可读内容而不是空卡片；仍不冒充全文。
+        val metaParagraphs = if (finalParagraphs.isEmpty() && ldParagraphs.isEmpty()) {
+            val m = Regex(
+                """(?is)<meta[^>]+(?:name|property)\s*=\s*["'](?:description|og:description)["'][^>]+content\s*=\s*["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            ).find(clean)?.groupValues?.get(1).orEmpty()
+            val t = plain(m)
+            if (t.length >= 40) listOf(t) else emptyList()
+        } else emptyList()
+
+        val resultParagraphs = when {
+            finalParagraphs.isNotEmpty() -> finalParagraphs
+            ldParagraphs.isNotEmpty() -> ldParagraphs
+            else -> metaParagraphs
+        }
         // 放宽成功判定：拿到一段有价值正文也算全文（短公告本来就只有一段），
         // 不再强制 ≥2 段，否则详情页老是退成「暂无正文」。
-        val chars = finalParagraphs.sumOf { it.length }
-        return Body(finalParagraphs, images, finalParagraphs.isNotEmpty() && chars >= 40)
+        val chars = resultParagraphs.sumOf { it.length }
+        return Body(resultParagraphs, images, resultParagraphs.isNotEmpty() && chars >= 40)
     }
 
     /** 页脚 / 版权 / 客服 / 备案这类噪声，不进正文。 */
@@ -145,17 +184,36 @@ object FullText {
         return false
     }
 
-    /** 允许 http/https（内网源是明文），相对路径按 base 补全。只用于白名单域名。 */
+    /**
+     * v22：链接补全重做。
+     * 旧版对「article.php?id=7」这类相对路径直接返回空，HubSources 抽到的详情链接
+     * 一大半被丢掉，于是列表只剩标题、正文永远抓不到。现在：
+     *  - 绝对 http/https 原样保留（内网源是明文，白名单在 network_security_config.xml）；
+     *  - // 开头按 base 的协议补；
+     *  - / 开头按 host 补；
+     *  - 其余按 base 所在目录补成完整 URL。
+     */
     fun absUrl(raw: String, base: String): String {
         val u = raw.trim().replace("&amp;", "&")
+        if (u.isBlank()) return ""
+        if (u.startsWith("data:", true) || u.startsWith("javascript:", true)) return ""
+        val scheme = Regex("""^(https?)://""", RegexOption.IGNORE_CASE)
+            .find(base)?.groupValues?.get(1) ?: "http"
         return when {
             u.startsWith("https://") || u.startsWith("http://") -> u
-            u.startsWith("//") -> "http:$u"
+            u.startsWith("//") -> "$scheme:$u"
+            u.startsWith("?") || u.startsWith("#") -> ""
             u.startsWith("/") -> {
                 val host = Regex("""https?://[^/]+""").find(base)?.value
                 if (host.isNullOrBlank()) "" else host + u
             }
-            else -> ""
+            else -> {
+                val m = Regex("""(https?://[^/]+)(/[^?#]*)?""").find(base) ?: return ""
+                val origin = m.groupValues[1]
+                val path = m.groupValues[2]
+                val dir = if (path.isBlank()) "/" else path.substringBeforeLast('/', "/") + "/"
+                origin + dir + u
+            }
         }
     }
 

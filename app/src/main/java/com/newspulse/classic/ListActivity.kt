@@ -7,9 +7,14 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
-/** 「查看更多」落点：某一栏的完整列表页。点条目再进详情正文页。 */
+/**
+ * 「查看更多」落点：某一栏的完整列表页。点条目再进详情正文页。
+ * v3.4.3：这一页现在有专属 UI（MoreDetail 概览头 + 专属操作行 + 空态），
+ * 不再只是套一个和首页栏目一样的小标题。
+ */
 class ListActivity : AppCompatActivity(), HomePages.Host {
 
     private lateinit var body: FrameLayout
@@ -42,23 +47,19 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     }
 
     private fun topBar(c: Context): LinearLayout = Ui.horizontal(c).apply {
-        setBackgroundColor(Ui.BRAND)
-        setPadding(Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10))
-        val back = Ui.text(c, "‹  返回", 15f, Ui.WHITE, true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener { finish() }
-        }
-        addView(back)
+        setBackgroundColor(Ui.topBarBg)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
+        addView(Ui.navBack(c))
         val t = Ui.text(c, pageTitle, 16f, Ui.WHITE, true, Gravity.CENTER).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         addView(t)
+        addView(Ui.navSpacer(c))
     }
 
     private var rowsRef: LinearLayout? = null
+    private var countRef: TextView? = null
 
     /**
      * soft=true = 点「刷新」或下拉：复用现有列表容器，不在数据回来前清空 body。
@@ -73,19 +74,26 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             val wrap = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 12)) }
             rows = Ui.vertical(c)
             rows.addView(Ui.loadingRow(c))
-            wrap.addView(Ui.section(c, pageTitle))
+            // 专属概览头：栏目标题 / 说明 / 条目数 / 本地缓存标注
+            wrap.addView(MoreDetail.header(c, pageTitle, kind, 0))
             wrap.addView(rows)
-            wrap.addView(Ui.actionRow(c, { load(true) }, { note("已经是完整列表了") }))
+            // 这一页已经是完整列表，不再摆「查看更多 ›」；改成刷新 + 返回
+            wrap.addView(MoreDetail.actions(c,
+                { load(true) }, { Ui.exit(this) }))
             rowsRef = rows
+            countRef = wrap.findViewWithTag<TextView>("md_count")
             body.removeAllViews()
             body.addView(Ui.scroll(c, wrap))
         }
 
         fun fill(list: List<Entry>, status: String) {
             rows.removeAllViews()
-            if (list.isEmpty()) rows.addView(Ui.text(c, "暂无内容", 13f, Ui.SUB))
+            if (list.isEmpty()) rows.addView(MoreDetail.empty(c, kind))
             else list.forEach { e -> rows.addView(Ui.newsRow(c, e) { openDetail(it) }) }
             Ui.stagger(rows, 50L)
+            // 概览头里的数量就地更新，不重建头部、不丢滚动位置
+            countRef?.text = "共 ${list.size} 条"
+            countRef?.contentDescription = "本栏目共 ${list.size} 条。"
             note(status)
         }
 
@@ -132,7 +140,13 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
                 body.removeAllViews()
                 val page = when (kind) {
                     "message" -> HomePages.message(this)
-                    "settings" -> HomePages.settings(this)
+                    // v3.4.1：严格按用户存下来的模式分派，不再参考运行时系统态。
+                    // 之前 A11y.mode 会在 TalkBack 开着时把手动选的标准页渲染成盲人版。
+                    "settings" -> when (Prefs.uiMode()) {
+                        A11y.CHOICE_BLIND -> BlindPages.settings(this, this)
+                        A11y.CHOICE_ELDER -> ElderPages.settings(this, this)
+                        else -> HomePages.settings(this)
+                    }
                     else -> HomePages.notifications(this)
                 }
                 body.addView(page)
@@ -162,12 +176,8 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     }
     override fun openTest() { Dialogs.password(this) { startActivity(Intent(this, TestModeActivity::class.java)) } }
     override fun toggleNight() {
-        Prefs.setNight(!Prefs.isNight())
-        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
-            if (Prefs.isNight()) androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
-            else androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
-        )
-        recreate()
+        // v3.4.2：只交给 Theme / AppCompatDelegate，绝不手动 recreate
+        Theme.toggle(this)
     }
     override fun openNotifications() { openList("notifications", "通知") }
 }

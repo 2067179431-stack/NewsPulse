@@ -11,39 +11,68 @@ import androidx.appcompat.app.AlertDialog
 object Dialogs {
 
     /**
-     * 系统 Toast 在实机上会显示成底部黑色圆角条（带应用图标），例如
-     * 「虚拟栏：200 · 抓到 0 篇，3 篇用快照补齐」。按需求全部禁用：
-     * 状态变化用页面内容本身表达，关键校验用页面内文字反馈，不再弹任何黑色提示条。
+     * 不用系统 Toast 黑条。v3.2：改成页面内轻提示 —— 之前这里完全是空实现，
+     * 导致「已保存 / TTS 已开启 / 已刷新」全部看不见，用户以为开关坏了。
      */
     fun toast(ctx: Context, msg: String) {
-        // 故意不调用 Toast.makeText —— 不再显示系统提示
+        val a = ctx as? android.app.Activity ?: return
+        NoteBar.show(a, msg)
+        // v3.8：以前只有视觉轻条，读屏用户完全收不到「成了没有」。
+        A11y.announce(null, msg)
     }
 
-    /** 登录或注册：离线可用，在线入口预留。 */
+    /**
+     * v3.8.31 修真 bug：两颗按钮以前接反了 ——
+     * 「自动优先在线服务」实际调纯本地，「仅使用本地账号」反而去探测在线，
+     * 结果怎么点都只落在本地、检测形同虚设。
+     * 现在两颗都先检测：本地账号 / 在线账号二选，没连上回落本地，
+     * 连上走在线并补传待上传的本地账号。
+     */
     fun login(ctx: Context, onDone: () -> Unit) {
         val view = LayoutInflater.from(ctx).inflate(R.layout.dialog_login, null)
         val name = view.findViewById<EditText>(R.id.dlg_name)
         val dialog = AlertDialog.Builder(ctx)
-            .setTitle("登录或注册")
+            .setTitle("登录与注册")
             .setView(view)
             .setNegativeButton("取消", null)
             .create()
+        A11y.announce(null,
+            "弹窗：登录与注册。第一项是账号输入框，下面两个按钮分别是使用本地账号登录、使用在线账号登录，都会先检测在线服务，最下面是取消。")
 
         view.findViewById<Button>(R.id.btn_offline).setOnClickListener {
-            val nick = name.text.toString().trim()
-            if (nick.isEmpty()) {
-                toast(ctx, "请输入昵称")
+            val account = name.text.toString().trim().ifBlank { Prefs.accName() }
+            if (account.isEmpty()) {
+                toast(ctx, "请输入账号")
                 return@setOnClickListener
             }
-            Prefs.setNick(nick)
             dialog.dismiss()
-            toast(ctx, "已使用离线登录（无服务器）")
-            onDone()
+            val a = ctx as? android.app.Activity
+            if (a == null) {
+                UpdateFlow.localOnly(null, account)
+                onDone()
+            } else {
+                UpdateFlow.account(a, account, false) { onDone() }
+            }
         }
         view.findViewById<Button>(R.id.btn_online).setOnClickListener {
-            toast(ctx, "在线登录已预留：待服务器接入后启用")
+            val account = name.text.toString().trim().ifBlank { Prefs.onlineAccount() }
+            if (account.isEmpty()) {
+                toast(ctx, "请先在「账户信息 → 登录至在线服务」上传本地账号")
+                return@setOnClickListener
+            }
+            dialog.dismiss()
+            val a = ctx as? android.app.Activity
+            if (a == null) {
+                UpdateFlow.localOnly(null, account)
+                onDone()
+            } else {
+                UpdateFlow.account(a, account, false) { onDone() }
+            }
         }
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setCancelable(false)
         dialog.show()
+        dialog.window?.setWindowAnimations(android.R.style.Animation_Dialog)
     }
 
     /** 测试模式密码闸门：校验通过才回调，不自动关闭。 */
@@ -65,7 +94,10 @@ object Dialogs {
                 }
             }
         }
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setCancelable(false)
         dialog.show()
+        dialog.window?.setWindowAnimations(android.R.style.Animation_Dialog)
     }
 
     /** 通用单行输入：搜索 / 编辑签名 / 修改密码等。 */
@@ -81,11 +113,15 @@ object Dialogs {
         val edit = view.findViewById<EditText>(R.id.dlg_value)
         edit.hint = hint
         edit.setText(initial)
-        AlertDialog.Builder(ctx)
+        val dialog = AlertDialog.Builder(ctx)
             .setView(view)
+            .setCancelable(false)
             .setNegativeButton("取消", null)
             .setPositiveButton("确定") { _, _ -> onOk(edit.text.toString()) }
-            .show()
+            .create()
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        dialog.window?.setWindowAnimations(android.R.style.Animation_Dialog)
     }
 
     /** 测试模式：添加订阅源。 */
@@ -93,31 +129,32 @@ object Dialogs {
         val view = LayoutInflater.from(ctx).inflate(R.layout.dialog_add_source, null)
         val name = view.findViewById<EditText>(R.id.src_name)
         val url = view.findViewById<EditText>(R.id.src_url)
-        AlertDialog.Builder(ctx)
+        val dialog = AlertDialog.Builder(ctx)
             .setView(view)
+            .setCancelable(false)
             .setNegativeButton("取消", null)
             .setPositiveButton("添加") { _, _ ->
                 onOk(name.text.toString().trim(), url.text.toString().trim())
             }
-            .show()
+            .create()
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        dialog.window?.setWindowAnimations(android.R.style.Animation_Dialog)
     }
 
+    /** v3.5：确认弹窗也按模式分发，不再游离在标准系统框里。 */
     fun confirm(ctx: Context, title: String, msg: String, onOk: () -> Unit) {
-        AlertDialog.Builder(ctx)
-            .setTitle(title)
-            .setMessage(msg)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确定") { _, _ -> onOk() }
-            .show()
+        val a = ctx as? android.app.Activity ?: return
+        ChoiceCard.show(a, SelfCheck.LEVEL_ORANGE, title,
+            listOf(msg), listOf("取消" to { }, "确定" to onOk))
     }
 
+    /** v3.5：详情弹窗同样按模式分发。 */
     fun detail(ctx: Context, title: String, summary: String, onFav: () -> Unit) {
+        val a = ctx as? android.app.Activity ?: return
         val body = if (summary.isBlank()) "该条目没有摘要。" else summary
-        AlertDialog.Builder(ctx)
-            .setTitle(title)
-            .setMessage("$body\n\n版权归原作者及来源站所有，本应用仅展示标题与摘要。")
-            .setNegativeButton("关闭", null)
-            .setPositiveButton("加入收藏") { _, _ -> onFav() }
-            .show()
+        ChoiceCard.show(a, SelfCheck.LEVEL_BLUE, title,
+            listOf(body, "版权归原作者及来源站所有，本应用仅展示标题与摘要。"),
+            listOf("关闭" to { }, "加入收藏" to onFav))
     }
 }

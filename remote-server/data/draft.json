@@ -1,0 +1,99 @@
+{
+  "config": {
+    "ver": 3,
+    "min_app": 27,
+    "server_url": "http://10.31.3.10:18080",
+    "intranet_host": "10.31.3.10",
+    "intranet_port": 28090,
+    "gray_percent": 0,
+    "switches": {
+      "online_login": true,
+      "update": true,
+      "resource_pack_online": true,
+      "epg_push": false,
+      "account_rename": true
+    },
+    "status_label": "已登录",
+    "signal_interval_ms": 8000,
+    "rename_limit_day": 1,
+    "rename_limit_month": 3
+  },
+  "pages": [
+    {
+      "id": "home",
+      "title": "首页",
+      "file": "home.json",
+      "tree": {
+        "type": "column",
+        "pad": 12,
+        "bg": "#F6F7FB",
+        "a11y": "首页",
+        "children": [
+          {
+            "type": "card",
+            "title": "服务状态",
+            "children": [
+              {
+                "type": "text",
+                "text": "内部：内网端点",
+                "size": 14
+              },
+              {
+                "type": "text",
+                "text": "服务：在线服务",
+                "size": 14
+              },
+              {
+                "type": "divider"
+              },
+              {
+                "type": "text",
+                "text": "信号随服务联动",
+                "size": 12
+              }
+            ]
+          },
+          {
+            "type": "spacer",
+            "h": 12
+          },
+          {
+            "type": "card",
+            "title": "新增示例页",
+            "children": [
+              {
+                "type": "text",
+                "text": "这一页由数据包下发，不需要发 APK。",
+                "size": 14
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "newpage",
+      "title": "新增示例页",
+      "file": "newpage.json",
+      "tree": {
+        "type": "column",
+        "pad": 16,
+        "children": [
+          {
+            "type": "text",
+            "text": "这一页完全由服务端下发，没重新装 APK。",
+            "size": 16
+          },
+          {
+            "type": "divider"
+          },
+          {
+            "type": "text",
+            "text": "改 draft.json → 跑 publish.sh → 手机重跑自检，就能看到新内容。",
+            "size": 13
+          }
+        ]
+      }
+    }
+  ]
+}

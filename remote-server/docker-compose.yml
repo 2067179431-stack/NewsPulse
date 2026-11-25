@@ -1,0 +1,26 @@
+services:
+  newspulse-remote:
+    image: python:3.12-alpine
+    container_name: newspulse-remote
+    restart: unless-stopped
+    ports:
+      - "18080:18080"
+    volumes:
+      - ./data:/app/data
+      - ./server.py:/app/server.py:ro
+      # 管理面板 HTML 也必须挂进去：server.py 按自身目录找 /app/admin.html，
+      # 漏挂的话 /admin/ 会返回 500「缺 admin.html」，但 /health 仍是 200 很难察觉。
+      - ./admin.html:/app/admin.html:ro
+    environment:
+      # 内网版：两串随机值直接写死，不再引用外部变量。
+      # 原因：飞牛「Docker → Compose」图形界面只解析这段 yml，不会自动读同目录 .env，
+      #       上版对变量做强校验，缺值就报 "required variable NP_HMAC_KEY is missing a value"。
+      # 这两串必须与 .env、手机端「远端更新自检」里填的完全一致。
+      # ⚠️ 上公网前请换掉这两串，并同步改 .env 与手机端；别把本文件截图外发。
+      NP_HMAC_KEY: "58bd1dea72f3962d6bf04d21e2573895dfae0c5850bdfff1e452586b235ed9a2"
+      NP_ADMIN_TOKEN: "0d88d1ce78abbb7f8013879eb98932e7ff552ef083815657"
+      NP_PORT: "18080"
+    working_dir: /app
+    command: ["python", "-u", "server.py"]
+    # 零第三方依赖：标准库 http.server，常驻约 15~25 MB RAM。
+    # 容器内是明文 HTTP；内网测试直接用，上公网请由 DDNS + HTTPS 反代暴露，勿裸放。

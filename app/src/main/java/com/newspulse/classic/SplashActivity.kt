@@ -35,14 +35,56 @@ class SplashActivity : AppCompatActivity() {
         SelfCheck.start(this) { r ->
             if (isFinishing || isDestroyed) return@start
             AppState.applyResult(r)
-            val i = Intent(this, MainActivity::class.java)
-            i.putExtra("sc_offline", !r.networkOk)
-            i.putExtra("sc_no_server", !r.serverConfigured)
-            i.putExtra("sc_degrade", !r.capabilityOk || r.degradeReason.isNotBlank())
-            i.putExtra("sc_service", r.onlineOk)
-            startActivity(i)
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-            finish()
+            // v3.1：手动选过的模式写死在 Prefs，冷启动直接落那个菜单。
+            A11y.syncSystemState(this)
+
+            // V1.11 9.1：TalkBack 开启 + 自动切换开关开 + 未手动锁定模式 +
+            // 本次会话没拒绝过 → 弹确认，默认选「是」，可取消。
+            if (Prefs.uiMode() == A11y.CHOICE_AUTO &&
+                Prefs.autoSwitchBlindMode() &&
+                A11y.talkBackOn &&
+                !AppState.sessionRejectAuto
+            ) {
+                ChoiceCard.show(
+                    this, SelfCheck.LEVEL_BLUE, "检测到读屏服务",
+                    listOf(
+                        "检测到系统读屏服务（TalkBack）已开启，是否切换至视障读屏版？",
+                        "视障读屏版支持盲文点显器输出，全部朗读由系统读屏完成，本应用不加载内置语音。",
+                        "选择取消后，本次运行不再提示；下次重新启动会重新检测。"
+                    ),
+                    listOf(
+                        "是，切换到视障读屏版" to {
+                            goHome(!r.networkOk, !r.serverConfigured,
+                                !r.capabilityOk || r.degradeReason.isNotBlank(),
+                                r.onlineOk, A11y.CHOICE_BLIND)
+                        },
+                        "取消" to {
+                            AppState.sessionRejectAuto = true
+                            goHome(!r.networkOk, !r.serverConfigured,
+                                !r.capabilityOk || r.degradeReason.isNotBlank(),
+                                r.onlineOk, Prefs.uiMode())
+                        }
+                    )
+                )
+                return@start
+            }
+            goHome(!r.networkOk, !r.serverConfigured,
+                !r.capabilityOk || r.degradeReason.isNotBlank(),
+                r.onlineOk, Prefs.uiMode())
         }
+    }
+
+    /** 所有落页统一走这里，避免弹窗分支和普通分支各写一份 Intent 造成字段遗漏。 */
+    private fun goHome(offline: Boolean, noServer: Boolean, degrade: Boolean,
+                       service: Boolean, choice: String) {
+        if (isFinishing || isDestroyed) return
+        val i = Intent(this, A11y.homeFor(choice))
+        i.putExtra("sc_offline", offline)
+        i.putExtra("sc_no_server", noServer)
+        i.putExtra("sc_degrade", degrade)
+        i.putExtra("sc_service", service)
+        startActivity(i)
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        finish()
     }
 }

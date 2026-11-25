@@ -15,21 +15,27 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 
 /**
- * 双重认证 TOTP 全套页面。
+ * 双重认证 TOTP 全套页面（v22 重优化）。
  *
  * 两套 UI：
  *  - TwoFactorActivity（主菜单）：深色卡片分组，只有在线模式能进，离线整页置灰并锁住
  *  - TwoFactorTestActivity（测试模式黑页旁路）：纯黑等宽终端风，离线也能从测试模式进去看全套
  *
  * 页面：总览 / 绑定密钥 / 6 位码验证 / 恢复码 / 登录二次验证 / 关闭与重绑
- * 二维码是界面示意（不引第三方库），真绑定请用 Base32 密钥或 otpauth:// 链接。
+ *
+ * v22 修「无法使用二维码」：旧版是 Totp.qrPattern() 按密钥 hash 画的示意黑白格，
+ * 任何验证器都扫不出来。现在绑定页用 ZXing 把 otpauth:// URI 编成标准 QR 码，
+ * 白底黑块、可点开放大；otpauth URI 的中文昵称也做了转义。
+ * 仍保留 Base32 密钥 / 链接复制作为手动添加兜底，不申请相机权限、不做扫码。
  */
 open class TwoFactorActivity : AppCompatActivity() {
 
@@ -53,11 +59,14 @@ open class TwoFactorActivity : AppCompatActivity() {
             setBackgroundColor(if (black) Ui.BLACK else Ui.WINDOW)
         }
         val head = Ui.horizontal(c).apply {
-            setBackgroundColor(if (black) Ui.BLACK else Ui.BRAND)
-            setPadding(Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 12))
-            val back = line(c, "<", 20f, if (black) Ui.WHITE else Ui.WHITE).apply {
+            setBackgroundColor(if (black) Ui.BLACK else Ui.topBarBg)
+            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
+            val back = line(c, "<", 20f, Ui.WHITE).apply {
+                minimumWidth = Ui.dp(c, 88)
+                minimumHeight = Ui.dp(c, 48)
+                gravity = Gravity.CENTER_VERTICAL
+                contentDescription = "返回上一页"
                 setOnClickListener { goBack() }
-                setPadding(0, 0, Ui.dp(c, 16), 0)
             }
             addView(back)
             addView(line(c,
@@ -73,7 +82,7 @@ open class TwoFactorActivity : AppCompatActivity() {
         }
         root.addView(head)
         root.addView(View(c).apply {
-            setBackgroundColor(if (black) Ui.GREEN else Ui.BRAND_DARK)
+            setBackgroundColor(if (black) Ui.GREEN else Ui.topBarDark)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
             )
@@ -94,6 +103,7 @@ open class TwoFactorActivity : AppCompatActivity() {
         }
         root.addView(stage)
         setContentView(root)
+        Ui.enterPage(root)
         render()
     }
 
@@ -232,7 +242,7 @@ open class TwoFactorActivity : AppCompatActivity() {
             })
         }
         b.addView(line(c,
-            "说明：TOTP 码由本地标准算法计算，不联网上传密钥；界面二维码为示意，真绑定请用密钥。",
+            "说明：TOTP 码由本地标准算法计算，不联网上传密钥；绑定页二维码可被标准验证器直接扫描。",
             11f, if (black) Ui.GREEN else Ui.SUB).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -249,36 +259,64 @@ open class TwoFactorActivity : AppCompatActivity() {
             secret = Totp.newSecret()
             Prefs.setTotpSecret(secret)
         }
+        val uri = Totp.otpauthUri(secret, Account.displayName())
         val box = card(c)
         box.addView(line(c, "① Base32 密钥", 14f,
             if (black) Ui.GREEN else Ui.TEXT, true))
         val keyView = line(c, secret.chunked(4).joinToString(" "), 13f,
-            if (black) Ui.WHITE else Ui.BRAND, true)
+            if (black) Ui.WHITE else Ui.BRAND_TEXT, true)
         box.addView(keyView)
         box.addView(line(c, "otpauth:// URI", 12f,
             if (black) Ui.GREEN else Ui.SUB, true))
-        box.addView(line(c, Totp.otpauthUri(secret, Account.displayName()), 10f,
+        box.addView(line(c, uri, 10f,
             if (black) 0xFFD1D5DB.toInt() else Ui.SUB))
         b.addView(box)
 
+        // v22：真二维码（白底黑块，点图放大）
         val qrCard = card(c)
-        qrCard.addView(line(c, "② 二维码（界面示意）", 14f,
+        qrCard.addView(line(c, "② 扫码绑定（真二维码）", 14f,
             if (black) Ui.GREEN else Ui.TEXT, true))
-        qrCard.addView(line(c, "不引二维码库；请用上方密钥在验证器里手动添加。", 11f,
-            if (black) 0xFFD1D5DB.toInt() else Ui.SUB))
-        val qr = QrPreviewView(c, secret).apply {
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 160), Ui.dp(c, 160)).apply {
-                setMargins(0, Ui.dp(c, 10), 0, Ui.dp(c, 4))
-                gravity = Gravity.CENTER_HORIZONTAL
+        qrCard.addView(line(
+            c, "用 Google / Microsoft Authenticator 等标准验证器扫描；点图可放大。",
+            11f, if (black) 0xFFD1D5DB.toInt() else Ui.SUB
+        ))
+        val bmp = QrCode.bitmap(uri, Ui.dp(c, 200))
+        if (bmp != null) {
+            val qr = ImageView(c).apply {
+                setImageBitmap(bmp)
+                setBackgroundColor(Color.WHITE)
+                val p = Ui.dp(c, 8)
+                setPadding(p, p, p, p)
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(c, 216), Ui.dp(c, 216)
+                ).apply {
+                    setMargins(0, Ui.dp(c, 10), 0, Ui.dp(c, 4))
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+                setOnClickListener { showQrLarge(c, uri) }
+                A11y.tag(this, Talk.totpQr(Account.displayName()))
             }
+            qrCard.addView(qr)
+        } else {
+            qrCard.addView(line(
+                c, "二维码生成失败，请用上方 Base32 密钥手动添加。",
+                11f, Ui.ORANGE
+            ))
         }
-        qrCard.addView(qr)
         b.addView(qrCard)
 
-        b.addView(action(c, "复制密钥") {
+        val copySecret = action(c, "复制密钥") {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("totp_secret", secret))
             Dialogs.toast(this, "密钥已复制")
+        }
+        // v1.0 3.7：无法扫码时手动输入入口，TalkBack 可读
+        A11y.tag(copySecret, Talk.totpManual())
+        b.addView(copySecret)
+        b.addView(action(c, "复制 otpauth 链接") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("totp_uri", uri))
+            Dialogs.toast(this, "otpauth 链接已复制")
         })
         b.addView(action(c, "重新生成密钥") {
             Prefs.setTotpSecret(Totp.newSecret())
@@ -289,18 +327,35 @@ open class TwoFactorActivity : AppCompatActivity() {
         b.addView(action(c, "返回总览") { page = 0; render() })
     }
 
+    /** 放大二维码：白底大图，弱光 / 老设备屏幕上更好扫。 */
+    private fun showQrLarge(c: Context, uri: String) {
+        val big = QrCode.bitmap(uri, Ui.dp(c, 320)) ?: return
+        val iv = ImageView(c).apply {
+            setImageBitmap(big)
+            setBackgroundColor(Color.WHITE)
+            val p = Ui.dp(c, 12)
+            setPadding(p, p, p, p)
+        }
+        AlertDialog.Builder(this).setCancelable(false)
+            .setTitle("扫码绑定 · 双重认证")
+            .setView(iv)
+            .setPositiveButton("关闭", null)
+            .show()
+    }
+
     private fun renderVerify(c: Context, b: LinearLayout) {
         val secret = Prefs.totpSecret()
         val box = card(c)
         box.addView(line(c, "输入验证器上的 6 位动态码", 15f,
             if (black) Ui.WHITE else Ui.TEXT, true))
         val codeView = line(c, "------", 34f,
-            if (black) Ui.GREEN else Ui.BRAND, true).apply {
+            if (black) Ui.GREEN else Ui.BRAND_TEXT, true).apply {
             gravity = Gravity.CENTER
+            A11y.tag(this, Talk.totpDigits("------", 30))
         }
         box.addView(codeView)
         val progress = View(c).apply {
-            setBackgroundColor(if (black) Ui.GREEN else Ui.BRAND)
+            setBackgroundColor(if (black) Ui.GREEN else Ui.topBarBg)
             layoutParams = FrameLayout.LayoutParams(1, Ui.dp(c, 4))
         }
         val track = FrameLayout(c).apply {
@@ -317,6 +372,8 @@ open class TwoFactorActivity : AppCompatActivity() {
         b.addView(box)
 
         val input = edit(c, "6 位数字")
+        // 无法扫码时的手动输入入口，TalkBack 可读到输入框
+        A11y.tag(input, "6 位验证码输入框。" + Talk.totpManual())
         b.addView(input)
         val result = card(c)
         result.addView(line(c, "--- 结果 ---", 11f,
@@ -338,8 +395,11 @@ open class TwoFactorActivity : AppCompatActivity() {
         val tick = object : Runnable {
             override fun run() {
                 if (!isFinishing && !isDestroyed) {
-                    codeView.text = if (secret.isBlank()) "------" else Totp.current(secret)
+                    val digits = if (secret.isBlank()) "------" else Totp.current(secret)
+                    codeView.text = digits
                     val left = Totp.remainingSeconds()
+                    // 每一位单独可读 + 整体播报刷新时间
+                    A11y.tag(codeView, Talk.totpDigits(digits, left))
                     remain.text = "剩余 $left 秒 · 30 秒后自动刷新"
                     val w = track.width
                     if (w > 0) {
@@ -400,7 +460,7 @@ open class TwoFactorActivity : AppCompatActivity() {
         box.addView(line(c, "账号密码通过后，再要求一次 6 位动态码。", 12f,
             if (black) 0xFFD1D5DB.toInt() else Ui.SUB))
         box.addView(line(c, "当前码（演示）  ${if (secret.isBlank()) "------" else Totp.current(secret)}",
-            16f, if (black) Ui.GREEN else Ui.BRAND, true))
+            16f, if (black) Ui.GREEN else Ui.BRAND_TEXT, true))
         b.addView(box)
         val input = edit(c, "6 位动态码")
         b.addView(input)
@@ -454,7 +514,10 @@ class TwoFactorTestActivity : TwoFactorActivity() {
     override val black: Boolean get() = true
 }
 
-/** 示意二维码：按密钥 hash 画确定性黑白格，不引第三方库。 */
+/**
+ * 备用示意矩阵（v22 起绑定页不再使用，保留兼容旧调用）。
+ * 按密钥 hash 画确定性黑白格，不是可扫描的二维码；真绑定请用 QrCode。
+ */
 class QrPreviewView(c: Context, secret: String) : View(c) {
     private val grid = Totp.qrPattern(secret, 25)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

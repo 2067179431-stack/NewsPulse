@@ -8,7 +8,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="登录或注册"
+        android:text="登录与注册"
         android:textColor="@color/text_primary"
         android:textSize="18sp"
         android:textStyle="bold" />
@@ -17,7 +17,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="支持离线登录与在线登录。由于目前没有服务器，只能使用离线登录模式；在线登录入口已预留。"
+        android:text="登录会先检测在线服务：连上走在线，没连上走本地。本地账号会在下一次连上服务器时自动上传为在线账号。"
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
@@ -26,7 +26,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:hint="输入昵称（仅保存在本机）"
+        android:hint="输入账号（仅保存在本机）"
         android:singleLine="true"
         android:textSize="14sp" />
 
@@ -35,20 +35,20 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
-        android:text="离线登录（当前可用）" />
+        android:text="使用本地账号登录" />
 
     <Button
         android:id="@+id/btn_online"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="在线登录（预留 · 待服务器接入）" />
+        android:text="使用在线账号登录" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:text="离线登录只在本机保存昵称与签名，不上传任何数据；卸载即清除。"
+        android:text="之后可选择使用本地账号或在线账号登录；未连服务器时一律回落本地。"
         android:textColor="@color/text_secondary"
         android:textSize="11sp" />
 </LinearLayout>

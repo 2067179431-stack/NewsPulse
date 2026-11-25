@@ -18,6 +18,7 @@
     <string name="search_hint">搜索</string>
     <string name="desc_bell">通知</string>
     <string name="drawer_message">消息</string>
+    <string name="drawer_notice">公告</string>
     <string name="drawer_favorite">收藏</string>
     <string name="drawer_more">更多</string>
     <string name="drawer_settings">设置</string>
@@ -32,7 +33,10 @@
     <string name="tool_night">夜间模式</string>
     <string name="tool_home">返回主菜单</string>
     <string name="tool_about">关于</string>
-    <string name="version_line">拾闻 Classic v2.4 · 离线优先</string>
+    <string name="version_line">拾闻 Classic v3.7.0 · 离线优先</string>
     <string name="about_title">关于本应用</string>
     <string name="more_title">工具与状态</string>
+    <!-- V1.11 6.5：辅助服务在系统设置里显示的描述，仅捕获读屏文本下发盲文点显器 -->
+    <string name="braille_service_desc">拾闻读屏文本同步：把系统读屏朗读的文字同步到已连接的盲文点显器，不修改页面内容，不读取窗口内容。请在视障读屏版中使用。</string>
+    <string name="spec_version">拾闻 APP 制作规范 V1.11</string>
 </resources>
