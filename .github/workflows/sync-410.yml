@@ -1,0 +1,24 @@
+name: sync-410
+on:
+  push:
+    paths:
+      - .github/workflows/sync-410.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: sync source
+        run: |
+          curl -L -o /tmp/src.zip https://aka.doubaocdn.com/s/Bp9UQUQyof
+          rm -rf /tmp/src && mkdir -p /tmp/src && unzip -q /tmp/src.zip -d /tmp/src
+          rsync -a --delete --exclude .git --exclude .github /tmp/src/ ./
+          rm -f .github/workflows/sync-410.yml
+          git config user.name "sync-bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "sync: 拾闻 4.0.10 源码" || true
+          git push
