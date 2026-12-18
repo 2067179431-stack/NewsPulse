@@ -41,6 +41,8 @@ object HomePages {
         fun openTest()
         fun toggleNight()
         fun openNotifications()
+        /** 首页栏之间直接跳转；列表页里没用，默认空实现。 */
+        fun switchTab(id: String) { }
     }
 
     fun interface Refresher {
@@ -311,6 +313,27 @@ object HomePages {
         head.addView(count)
         root.addView(head)
 
+        // 分类之间不必退回首页再点：这一条横向胶囊就能换栏
+        val switchable = HomeTabs.enabled().mapNotNull { HomeTabs.item(it) }
+            .filter { it.cat != null || it.id == "featured" }
+        if (switchable.size > 1) {
+            val row = Ui.horizontal(c).apply {
+                setPadding(Ui.dp(c, 12), Ui.dp(c, 2), Ui.dp(c, 12), Ui.dp(c, 4))
+            }
+            switchable.forEach { item ->
+                row.addView(V4.chip(c, item.label, item.id == tab.id) { h.switchTab(item.id) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(0, 0, Ui.dp(c, 8), 0) }
+                })
+            }
+            root.addView(android.widget.HorizontalScrollView(c).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        }
+
         val listBox = Ui.vertical(c)
         listBox.addView(loading(c))
         root.addView(listBox)
@@ -335,14 +358,15 @@ object HomePages {
         val cached = NewsSources.cached()
         if (cached.isNotEmpty()) apply(cached, "本地缓存")
 
-        val reload: ((() -> Unit) -> Unit) = { onDone ->
-            NewsSources.all(force = true) { list, note ->
+        // 打开栏目先用缓存/内存结果，别每次切栏都重抓 27 个源；下拉时才强制刷新
+        val load: ((Boolean, () -> Unit) -> Unit) = { force, onDone ->
+            NewsSources.all(force = force) { list, note ->
                 apply(list, note)
                 onDone()
             }
         }
-        reload {}
-        return attach(Ui.scroll(c, root), Refresher { onDone -> reload(onDone) })
+        load(false) {}
+        return attach(Ui.scroll(c, root), Refresher { onDone -> load(true, onDone) })
     }
 
     // ---------- 首页 · 虚拟 ----------

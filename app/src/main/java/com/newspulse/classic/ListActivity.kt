@@ -439,6 +439,12 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     override fun note(msg: String) { if (msg.isNotBlank()) Dialogs.toast(this, msg) }
     override fun openLogin() { startActivity(Intent(this, AccountActivity::class.java)) }
     override fun openAccount() { startActivity(Intent(this, AccountActivity::class.java)) }
+    override fun switchTab(id: String) {
+        val item = HomeTabs.item(id) ?: return
+        val cat = item.cat ?: return
+        openList("cat:" + cat, item.label)
+    }
+
     override fun openTest() {
         Dialogs.password(this) { startActivity(Intent(this, TestModeActivity::class.java)) }
     }

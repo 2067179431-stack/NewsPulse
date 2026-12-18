@@ -517,6 +517,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     }
 
     private fun homeStripView(which: String): View = when (which) {
+        // 4.0.6：精选必须回到 4.0.4 那套首页（大图、要闻、分区），不能走通用分类页
+        "featured" -> HomePages.featured(this)
         "virtual" -> HomePages.virtual(this)
         "video" -> HomePages.video(this)
         "2027" -> NewYear2027.strip(this)
@@ -675,6 +677,11 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     override fun note(msg: String) { if (msg.isNotBlank()) Dialogs.toast(this, msg) }
     override fun openLogin() { showLoginDialog() }
     override fun openAccount() { launchAccount() }
+    override fun switchTab(id: String) {
+        if (page == "home") switchStrip(id)
+        else { strip = id; openPage("home") }
+    }
+
     override fun openTest() {
         Dialogs.password(this) {
             startActivity(Intent(this, TestModeActivity::class.java))

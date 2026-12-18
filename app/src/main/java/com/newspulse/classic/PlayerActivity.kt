@@ -736,15 +736,16 @@ class PlayerActivity : AppCompatActivity() {
             sb.progress = 1000
         }
         prog.addView(sb)
-        // 直播「ON」标记：播放时闪烁，暂停/停止时常亮变灰
-        val air = Ui.text(c, "ON", 9.5f, Ui.WHITE, true, Gravity.CENTER).apply {
+        // 直播「ON AIR」标记：播放时闪烁，暂停/停止时常亮
+        val air = Ui.text(c, "ON AIR", 8.5f, Ui.WHITE, true, Gravity.CENTER).apply {
             background = Ui.shape(c, 0xFFE5484D.toInt(), 0, 5)
-            setPadding(Ui.dp(c, 6), Ui.dp(c, 1), Ui.dp(c, 6), Ui.dp(c, 1))
+            setPadding(Ui.dp(c, 5), Ui.dp(c, 1), Ui.dp(c, 5), Ui.dp(c, 1))
+            letterSpacing = 0.06f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(Ui.dp(c, 4), 0, Ui.dp(c, 6), 0) }
             visibility = if (isDemo) View.GONE else View.VISIBLE
-            contentDescription = "直播信号"
+            contentDescription = "直播信号 ON AIR"
         }
         onAirBadge = air
         prog.addView(air)

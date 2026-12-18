@@ -453,8 +453,15 @@ object Prefs {
 
 
 
-    /** 4.0.4 首页顶部栏目开关（逗号分隔的栏目 id；首页与虚拟固定开启）。 */
-    fun homeTabs(): String = str("v5_home_tabs", "featured,virtual,tech,finance,sports,world,video,2027")
+    /** 4.0.4 首页顶部栏目开关（逗号分隔的栏目 id；精选与虚拟固定开启）。 */
+    fun homeTabs(): String {
+        val oldDefault = "featured,virtual,tech,finance,sports,world,video,2027"
+        val newDefault = "featured,virtual,tech,finance,society,sports,world,video,2027"
+        val v = str("v5_home_tabs", newDefault)
+        // 4.0.5 装过、但从没动过栏目的，直接换成 4.0.6 的九栏；动过的尊重原选择
+        if (v == oldDefault) { put("v5_home_tabs", newDefault); return newDefault }
+        return v
+    }
     fun setHomeTabs(v: String) = put("v5_home_tabs", v)
 
     /** 4.0 顶部滚动公告（JSON 字符串，空串表示当前没有公告）。 */
