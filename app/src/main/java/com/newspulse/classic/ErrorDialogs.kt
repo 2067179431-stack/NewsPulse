@@ -73,7 +73,7 @@ object ErrorDialogs {
 
     fun serverNotConfigured(c: Context) = show(
         c, E_SERVER, "在线服务器未配置",
-        "请先在「接口预留与报错弹窗 → 在线服务器地址」保存地址，再测试连接。\n" +
+        "请先在「测试模式 → 在线服务器地址」填好地址，再测试连接。\n" +
             "该地址只做本地保存与可达性探测，不存任何凭证。"
     )
 

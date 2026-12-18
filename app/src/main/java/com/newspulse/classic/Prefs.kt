@@ -145,9 +145,11 @@ object Prefs {
     fun password(): String = str("test_pwd", DEFAULT_PASSWORD)
     fun setPassword(value: String) = put("test_pwd", value)
 
-    // 在线服务器预留位：默认空 = 未配置。只存地址，不真连、不存任何凭证。
-    // 自检据此判定「使用本地账号」是「未配置服务器」还是「服务器不可达」。
-    fun serverUrl(): String = str("server_url", "")
+    // 在线服务器地址：默认回落到旧版内网地址（3.8.x 起就用它），留空也仍然连它。
+    // 4.0.10 恢复：4.0.x 曾把默认值改成空串「预留位」，结果在线服务连不上、信号永远 0 格。
+    // 只存地址，不存任何凭证；地址可在测试模式里改（例如换成 DDNS）。
+    const val DEFAULT_SERVER_URL = "http://10.31.3.10:18080"
+    fun serverUrl(): String = str("server_url", DEFAULT_SERVER_URL).ifBlank { DEFAULT_SERVER_URL }
     fun setServerUrl(value: String) = put("server_url", value.trim())
     fun serverConfigured(): Boolean = serverUrl().isNotBlank()
 

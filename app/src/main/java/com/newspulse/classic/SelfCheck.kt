@@ -167,19 +167,16 @@ object SelfCheck {
         val capabilityOk = capability(context)
         val configured = Prefs.serverConfigured()
 
-        // 内部 / 在线各自点灯，互不牵连；信号独立按公开新闻源延迟判，不等在线服务。
+        // 内部 / 在线各自点灯，互不牵连；信号和在线服务同一路（服务器 /health 往返）。
+        if (!configured) {
+            ServiceStatus.seed(true, lanOk, false, "在线服务器未配置", netLabel)
+            onResult(Result(true, capabilityOk, false, "", configured, lanOk))
+            return
+        }
+        // 已配置：真发一次 /health（后台线程，避免主线程网络异常）
         Thread {
-            val ping = try { ServiceStatus.signalPing() } catch (_: Exception) { -1L }
-            if (!configured) {
-                ServiceStatus.seed(true, lanOk, false, "在线服务器未配置", netLabel, ping)
-                main.post {
-                    onResult(Result(true, capabilityOk, false, "", configured, lanOk))
-                }
-                return@Thread
-            }
-            // 已配置：真发一次 /health（已在后台线程）
             val h = ServiceStatus.serverHealth()
-            ServiceStatus.seed(true, lanOk, h.first, h.third, netLabel, ping)
+            ServiceStatus.seed(true, lanOk, h.first, h.third, netLabel, h.second)
             main.post {
                 onResult(Result(true, capabilityOk, h.first,
                     if (h.first) "" else "在线服务器已配置但当前连不上",

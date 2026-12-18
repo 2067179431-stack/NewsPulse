@@ -47,17 +47,21 @@ object MoreSheet {
             setPadding(0, 0, 0, Ui.dp(c, 12))
         }
 
-        // 标题条：和自检弹窗同一套「实色标题条」语言
-        card.addView(Ui.text(c, title, ModeUi.textSize(16f),
-            A11y.onColor(Ui.topBarBg), true).apply {
+        // 4.0.10：标题改成新版弹窗样式 —— 左上角 4dp 色条 + 标题，不再用旧版实色标题条
+        card.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Ui.topBarBg)
-            setPadding(Ui.dp(c, 18), Ui.dp(c, 14), Ui.dp(c, 18), Ui.dp(c, 14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 6))
             contentDescription = "$title。下面是可用操作，向下滑动逐项查看。"
+            addView(View(c).apply {
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 4), Ui.dp(c, 18)).apply {
+                    setMargins(0, 0, Ui.dp(c, 10), 0)
+                }
+                background = Ui.shape(c, Ui.ACCENT, 0, 2)
+            })
+            addView(Ui.text(c, title, ModeUi.textSize(17f), Ui.TEXT, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
         })
 
         val listBox = Ui.vertical(c).apply {
@@ -135,8 +139,8 @@ object MoreSheet {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            // v3.8.13：黑色半透明遮罩取消，面板仍跟当前深浅主题
-            setBackgroundColor(0)
+            // 4.0.10：和 ChoiceCard / Sheet 统一半透明灰黑遮罩
+            setBackgroundColor(0x99000000.toInt())
             val lp = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,

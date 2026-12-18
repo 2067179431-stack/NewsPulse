@@ -2,7 +2,7 @@ package com.newspulse.classic
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -19,8 +19,10 @@ import android.widget.TextView
  * 「正在连接至伺服器…」「正在下载…」「下载完成，正在安装…」全程只用这一张卡，
  * 靠 message()/lines()/progress() 改内容，不重新弹窗 —— 上一轮刚修的重复动画不许回来。
  *
- * 视觉沿用 ChoiceCard / NoticeCard 那套骨架（彩色标题条 + 渐变呼吸边框 + 透明遮罩），
- * 深浅跟 Ui.surface / Ui.TEXT；盲聋兜底不渲染视觉，只走读屏与震动。
+ * 4.0.10：视觉换成新版弹窗样式（和 ChoiceCard / Sheet 同一套）：
+ * 20dp 圆角卡片 + 描边 + 左上角 4dp 蓝色色条 + 标题，
+ * 不再用旧版的彩色实色标题条和渐变呼吸边框；遮罩统一半透明灰黑。
+ * 盲聋兜底不渲染视觉，只走读屏与震动。
  */
 object ProgressCard {
 
@@ -32,7 +34,7 @@ object ProgressCard {
         fun lines(items: List<String>)
         fun determinate(on: Boolean)
         fun progress(p: Int)
-        /** 转报错：本卡渐出后接 ErrorDialogs（橙），不叠两层。 */
+        /** 转报错：本卡渐出后接 ErrorDialogs（旧弹窗样式），不叠两层。 */
         fun finish(title: String, code: String, items: List<String>)
         fun dismiss()
     }
@@ -53,11 +55,9 @@ object ProgressCard {
         private val a: Activity,
         private val host: ViewGroup,
         private val overlay: FrameLayout,
-        private val card: FrameLayout,
         private val titleView: TextView,
         private val bodyBox: LinearLayout,
-        private val bar: ProgressBar,
-        private val grad: GradientDrawable
+        private val bar: ProgressBar
     ) : Handle {
         private var closed = false
 
@@ -75,7 +75,9 @@ object ProgressCard {
             main.post {
                 bodyBox.removeAllViews()
                 items.forEach {
-                    bodyBox.addView(Ui.text(c, it, ModeUi.textSize(13f), Ui.TEXT).apply {
+                    bodyBox.addView(Ui.text(c, it, ModeUi.textSize(13f), Ui.SUB).apply {
+                        setLineSpacing(0f, 1.35f)
+                        setPadding(0, Ui.dp(c, 4), 0, 0)
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -133,39 +135,49 @@ object ProgressCard {
         } catch (e: Exception) { }
 
         val c = a as Context
-        val start = 0xFF4A90FF.toInt()
-        val end = Ui.CYAN
-        val headColor = 0xFF4A90FF.toInt()
-        val (card, grad) = Ui.borderedBox(c, Ui.surface, start, end, borderDp = 3)
-        val box = Ui.boxContent(card)
+        val accent = Ui.ACCENT
 
-        val titleView = Ui.text(c, title, ModeUi.textSize(15f), A11y.onColor(headColor), true).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(headColor)
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+        // 新版骨架：20dp 圆角 + 描边 + 左上角 4dp 色条 + 标题
+        val card = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(c, Ui.surface, Ui.STROKE, 20, 1)
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 14))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply { setMargins(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0) }
         }
-        box.addView(titleView)
 
-        val bodyBox = Ui.vertical(c).apply {
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 4))
+        val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(View(c).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 4), Ui.dp(c, 18)).apply {
+                setMargins(0, 0, Ui.dp(c, 10), 0)
+            }
+            background = Ui.shape(c, accent, 0, 2)
+        })
+        val titleView = Ui.text(c, title, ModeUi.textSize(17f), Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        head.addView(titleView)
+        card.addView(head)
+
+        val bodyBox = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 6), 0, 0) }
         items.forEach {
-            bodyBox.addView(Ui.text(c, it, ModeUi.textSize(13f), Ui.TEXT).apply {
+            bodyBox.addView(Ui.text(c, it, ModeUi.textSize(13f), Ui.SUB).apply {
+                setLineSpacing(0f, 1.35f)
+                setPadding(0, Ui.dp(c, 4), 0, 0)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             })
         }
-        box.addView(bodyBox)
+        card.addView(bodyBox)
 
         val barWrap = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 16))
+            setPadding(0, Ui.dp(c, 14), 0, Ui.dp(c, 4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -175,12 +187,13 @@ object ProgressCard {
             max = 100
             progress = 0
             isIndeterminate = !determinate
+            progressTintList = ColorStateList.valueOf(accent)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 8)
             )
         }
         barWrap.addView(bar)
-        box.addView(barWrap)
+        card.addView(barWrap)
 
         val overlay = FrameLayout(c).apply {
             tag = TAG
@@ -188,20 +201,15 @@ object ProgressCard {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            // v3.8.32：与 ChoiceCard 同一份灰色垫底，进度弹窗不再裸浮。
             setBackgroundColor(0x99000000.toInt())
             isClickable = true
-            val inner = FrameLayout.LayoutParams(
-                Ui.dp(c, 320), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-            )
-            inner.setMargins(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0)
-            addView(card, inner)
+            addView(card)
             elevation = 100f
         }
         host.addView(overlay)
-        Ui.blinkBorder(card, grad, 1200L)
-        Ui.fadeIn(overlay, 320L)
+        Ui.fadeIn(overlay, 220L)
+        Ui.slideDownIn(card)
         A11y.announce(card, title + "。" + items.joinToString("。"))
-        return Visual(a, host, overlay, card, titleView, bodyBox, bar, grad)
+        return Visual(a, host, overlay, titleView, bodyBox, bar)
     }
 }

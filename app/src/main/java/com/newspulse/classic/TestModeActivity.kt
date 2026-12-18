@@ -68,7 +68,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(line)
-        crumb = mono(c, "测试模式 · v4.0.9", 10.5f, Ui.MUTED).apply {
+        crumb = mono(c, "测试模式 · v4.0.10", 10.5f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -103,7 +103,7 @@ class TestModeActivity : AppCompatActivity() {
             setPadding(Ui.dp(c, 10), 0, 0, 0)
         })
         addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        addView(V4.badge(c, "v4.0.9", Ui.SURFACE2, Ui.ACCENT, 10.5f))
+        addView(V4.badge(c, "v4.0.10", Ui.SURFACE2, Ui.ACCENT, 10.5f))
     }
 
     private fun mono(c: Context, s: String, size: Float, color: Int): TextView =
@@ -351,16 +351,16 @@ class TestModeActivity : AppCompatActivity() {
                 subMenu(c, body, "网络环境判定（WiFi / WAPI / VPN 内网 / 蓝牙 / 移动）") { showEnv(c) }
                 subMenu(c, body, "网络延迟检测测试") { showLatency() }
                 subMenu(c, body, "在线服务连接性测试") { showConnectivity() }
-                subMenu(c, body, "在线服务器预留配置") {
+                subMenu(c, body, "在线服务器配置") {
                     setResult(listOf(
-                        "服务器 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置（预留位）"}",
+                        "服务器 : ${Prefs.serverUrl()}",
                         "说明   : 自检据此判定是否使用本地账号"
                     ))
-                    Dialogs.input(c, "在线服务器预留地址",
-                        "留空 = 未配置；保存到设置即应用", Prefs.serverUrl()) { v ->
+                    Dialogs.input(c, "在线服务器地址",
+                        "留空 = 用默认地址 ${Prefs.DEFAULT_SERVER_URL}；保存即应用", Prefs.serverUrl()) { v ->
                         Prefs.setServerUrl(v)
                         applyNow(c,
-                            "服务器 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置（预留位）"}",
+                            "服务器 : ${Prefs.serverUrl()}",
                             "状态   : 已保存并立即应用",
                             "结论   : 退出时按此配置重跑自检"
                         )
@@ -766,16 +766,16 @@ class TestModeActivity : AppCompatActivity() {
                 }
             }
             11 -> {
-                subMenu(c, body, "在线服务器地址（预留）") {
+                subMenu(c, body, "在线服务器地址") {
                     setResult(listOf(
-                        "当前 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置"}",
-                        "说明 : 只本地保存，不真连、不存凭证"
+                        "当前 : ${Prefs.serverUrl()}",
+                        "说明 : 信号格与在线服务都走这个地址的 /health"
                     ))
-                    Dialogs.input(c, "在线服务器预留地址",
-                        "留空 = 未配置；保存到设置即应用", Prefs.serverUrl()) { v ->
+                    Dialogs.input(c, "在线服务器地址",
+                        "留空 = 用默认地址 ${Prefs.DEFAULT_SERVER_URL}；保存即应用", Prefs.serverUrl()) { v ->
                         Prefs.setServerUrl(v)
                         applyNow(c,
-                            "服务器 : ${if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置（预留位）"}",
+                            "服务器 : ${Prefs.serverUrl()}",
                             "状态   : 已保存并立即应用",
                             "自检   : 退出时会按此配置重跑"
                         )
@@ -791,7 +791,7 @@ class TestModeActivity : AppCompatActivity() {
                         )
                     }
                 }
-                subMenu(c, body, "连接在线服务器（预留探测）") { probeServer(c) }
+                subMenu(c, body, "连接在线服务器（探测 /health）") { probeServer(c) }
                 subMenu(c, body, "模拟登录接口调用（占位）") {
                     setResult(listOf(
                         "接口 : POST ${Prefs.loginApiUrl().ifBlank { "<未配置>" }}/login",
@@ -1176,10 +1176,10 @@ class TestModeActivity : AppCompatActivity() {
         setResult(listOf("正在检测在线服务…"))
         SelfCheck.check(this) { r ->
             setResult(listOf(
-                "目标     : 公开在线服务（预留位）",
+                "目标     : 在线服务器（内置默认 / 自填地址）",
                 "网络     : ${if (r.networkOk) "CONNECTED" else "OFFLINE"}",
                 "能力     : ${if (r.capabilityOk) "OK" else "DEGRADE"}",
-                "服务器   : ${if (r.serverConfigured) "已配置 ${Prefs.serverUrl()}" else "未配置（预留位）"}",
+                "服务器   : ${Prefs.serverUrl()}",
                 "服务     : ${if (r.onlineOk) "REACHABLE" else "未接入 / OFFLINE"}",
                 "结论     : ${when {
                     !r.serverConfigured -> "使用本地账号（服务器未配置）"

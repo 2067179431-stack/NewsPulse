@@ -9,17 +9,17 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 4.0.9 状态行 · 数据层。
+ * 4.0.10 状态行 · 数据层。
  *
- * 三个判定互相独立，信号不再追在线服务：
+ * 三个判定：
  *  - 内部 = 连没连内网           → Intranet.probeBlocking()
- *  - 服务 = 连没连在线服务器     → Prefs.serverUrl() + 真实 /health 往返
- *  - 信号 = 公开新闻源的往返耗时 → 在线服务没接入 / 连不上时照样判
- *           < 1200ms 三格（绿）/ < 2000ms 两格（绿）/ ≥ 2000ms 一格（黄）
- *           一个都连不上（无网 / 超时）→ 无信号：灰格 + 红斜杠
+ *  - 服务 = 连没连在线服务器     → Prefs.serverUrl()（默认旧版内网地址）+ 真实 /health 往返
+ *  - 信号 = 和在线服务同一路     → 连上在线服务器才有格，按 /health 往返耗时给 3/2/1 格；
+ *                                 服务一断，服务块与信号格同一刻变灰 + 红斜杠。
  *
  * 三格档位沿用旧版 6 格阈值压缩：旧 4~6 格（<1200）→ 3 格，
  * 旧 3 格（1200~2000）→ 2 格，旧 1~2 格（≥2000）→ 1 格，连不上 → 0 格。
+ * 不拿公开新闻源（中新网 / 人民网）冒充在线服务。
  *
  * 节流：最小 8 秒 + AtomicBoolean 防并发；每次刷新都重判，
  * 修「断过一次就永远回不来」——恢复联网后状态能自己回来。
@@ -30,7 +30,7 @@ object ServiceStatus {
         val checked: Boolean = false,
         val internal: Boolean = false,     // 连着内网？
         val service: Boolean = false,      // 连上在线服务器？
-        val bars: Int = 0,                 // 0..3 格，按公开新闻源延迟判，与在线服务无关
+        val bars: Int = 0,                 // 0..3 格，跟在线服务同一路，按 /health 延迟判
         val pingMs: Long = -1L,
         val internalNote: String = "内网尚未检测",
         val serviceNote: String = "在线服务器尚未检测",
@@ -39,10 +39,11 @@ object ServiceStatus {
     ) {
         val signalNote: String
             get() = when {
-                bars >= 3 -> "网络延迟${if (pingMs > 0) " ${pingMs} 毫秒" else "低"}，信号满格"
-                bars == 2 -> "网络延迟${if (pingMs > 0) " ${pingMs} 毫秒" else "一般"}，信号两格"
-                bars == 1 -> "网络延迟${if (pingMs > 0) " ${pingMs} 毫秒" else "偏高"}，信号一格"
-                else -> "网络连不上，信号为零"
+                !service -> "在线服务器未连接，信号为零"
+                bars >= 3 -> "服务器响应快，信号满格"
+                bars == 2 -> "服务器响应正常，信号两格"
+                bars == 1 -> "服务器响应慢，信号一格"
+                else -> "在线服务器未连接，信号为零"
             }
     }
 
@@ -100,9 +101,9 @@ object ServiceStatus {
      */
     fun seed(networkOk: Boolean, lanOk: Boolean, serverOk: Boolean, note: String,
              networkLabel: String = current.networkLabel, pingMs: Long = -1L) {
-        // 4.0.9：信号只认公开新闻源的往返耗时（pingMs），在线服务通不通都不影响；
-        // 没拿到耗时（超时 / 调用点没测）就 0 格。
-        val bars = if (pingMs > 0) barsFromPing(pingMs) else 0
+        // 信号和在线服务同一路：服务连上才有格，按 /health 往返耗时给档；
+        // 没拿到耗时的旧调用点按满格（3 格）处理，不破坏兼容。
+        val bars = if (!serverOk) 0 else if (pingMs > 0) barsFromPing(pingMs) else 3
         val snap = Snapshot(
             checked = true,
             internal = lanOk,
@@ -186,12 +187,12 @@ object ServiceStatus {
         if (!s.checked) {
             "状态行，正在初始化检测。当前网络：${s.networkLabel}。当前没有信号，" +
                 "内网连接、在线服务、信号三项都未点亮。检测完成后，连上内网会显示蓝色内网连接，" +
-                "连上在线服务会显示绿色在线服务，信号按网络延迟判，和在线服务是否接通无关。"
+                "连上在线服务会显示绿色在线服务，信号跟随在线服务。"
         } else {
             "状态行，当前网络：${s.networkLabel}。从左到右：" +
                 "内网连接，${if (s.internal) "已连接，蓝色" else "未连接，灰色"}；" +
                 "在线服务，${if (s.service) "已连接，绿色" else "未连接，灰色"}；" +
-                "信号，${if (s.bars > 0) "${s.bars} 格信号" else "无信号，灰色格加红色斜杠"}；" +
+                "信号，${if (s.service) "${s.bars} 格信号" else "无信号，灰色格加红色斜杠"}；" +
                 "最右侧是信号图标。${s.signalNote}。${s.serviceNote}"
         }
 
@@ -237,12 +238,9 @@ object ServiceStatus {
 
         // 2) 服务：只回答「连上在线服务器了吗」
         val (service, ms, serviceNote) = health(Prefs.serverUrl())
-        // 3) 信号：独立测公开新闻源的往返耗时，在线服务没接入也照常判；
-        //    公开源都不通但在线服务能通时，用服务的往返耗时兜底。
-        var ping = signalPing()
-        if (ping < 0 && service) ping = ms
-        val bars = if (ping > 0) barsFromPing(ping) else 0
-        return Snapshot(true, lan, service, bars, ping, internalNote, serviceNote)
+        // 3) 信号和在线服务同一路：服务连上才有格，服务断 → 0 格，同一刻变灰
+        val bars = if (service) barsFromPing(ms) else 0
+        return Snapshot(true, lan, service, bars, ms, internalNote, serviceNote)
     }
 
     /**
@@ -250,55 +248,12 @@ object ServiceStatus {
      *   < 1200ms → 3 格（绿）
      *   < 2000ms → 2 格（绿）
      *   ≥ 2000ms → 1 格（黄）
-     * 连不上 → 0 格（灰格 + 红斜杠），由调用方判。
+     * 在线服务器没连上 → 0 格（灰格 + 红斜杠），由调用方判。
      */
     private fun barsFromPing(ms: Long): Int = when {
         ms < 1_200 -> 3
         ms < 2_000 -> 2
         else -> 1
-    }
-
-    /** 信号延迟目标：公开新闻源（先中新网，连不上再试人民网），和在线服务无关。 */
-    private val SIGNAL_TARGETS = listOf(
-        NewsSources.DOMESTIC_URL,
-        "http://www.people.com.cn/rss/politics.xml"
-    )
-
-    /**
-     * 信号延迟（毫秒）：对公开新闻源发一次不复用连接的 GET，记「发请求 → 收到响应头」的往返耗时。
-     * 这是状态行信号唯一的判定依据，在线服务没接入 / 连不上时也能用；全部失败返回 -1。
-     * 同步阻塞，调用方必须放后台线程。
-     */
-    fun signalPing(): Long {
-        for (url in SIGNAL_TARGETS) {
-            val ms = roundTrip(url)
-            if (ms >= 0) return ms
-        }
-        return -1L
-    }
-
-    private fun signalClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(2500, TimeUnit.MILLISECONDS)
-        .callTimeout(4, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .retryOnConnectionFailure(false)
-        .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-        .build()
-
-    /** 一次新连接的 GET，收到响应头即算通（不读正文）；失败返回 -1。 */
-    private fun roundTrip(url: String): Long = try {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Intranet.UA)
-            .header("Cache-Control", "no-cache")
-            .get()
-            .build()
-        val t0 = android.os.SystemClock.elapsedRealtime()
-        signalClient().newCall(req).execute().use {
-            android.os.SystemClock.elapsedRealtime() - t0
-        }
-    } catch (_: Exception) {
-        -1L
     }
 
     private fun health(raw: String): Triple<Boolean, Long, String> {

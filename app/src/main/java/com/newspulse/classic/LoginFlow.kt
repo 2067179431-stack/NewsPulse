@@ -1,16 +1,8 @@
 package com.newspulse.classic
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
-import android.view.View
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 
 /**
  * v3.8.33 登录动画。
@@ -20,75 +12,38 @@ import android.widget.TextView
  *   正在连接至伺服器...  →  正在登录至在线服务  →  登录完成  →  渐出
  * 下面是一条循环加载条，全过程中不重弹第二张卡片（一次淡入、一次渐出）。
  *
- * 只用原生 View，不依赖项目自绘 Ui，避免和深浅 / 长辈 / 视障四套布局耦合。
- * 文案可从在线内容表取；没连服务器时用内置定稿文字。
+ * 4.0.10：不再自己画旧版蓝底系统 AlertDialog，直接走新版 ProgressCard
+ * （20dp 圆角卡片 + 左上角色条 + 进度条），文案与步骤节奏不变。
  */
 object LoginFlow {
 
     private val main = Handler(Looper.getMainLooper())
 
     fun show(activity: Activity, onDone: () -> Unit) {
-        val c = activity
-        val box = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.parseColor("#12306B"))
-            val p = (18 * resources.displayMetrics.density).toInt()
-            setPadding(p * 2, p * 2, p * 2, p * 2)
-        }
-        val title = TextView(c).apply {
-            text = OnlineContent.t(c, "dialog.connecting", "正在连接至伺服器...")
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        box.addView(title)
-        val bar = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (4 * c.resources.displayMetrics.density).toInt()
-            )
-            lp.topMargin = (16 * c.resources.displayMetrics.density).toInt()
-            layoutParams = lp
-        }
-        box.addView(bar)
-        val dialog = AlertDialog.Builder(c)
-            .setView(box)
-            .setCancelable(false)
-            .create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.parseColor("#12306B")))
-        dialog.show()
-        box.alpha = 0f
-        box.animate().alpha(1f).setDuration(220L).start()
-
-        val steps = ArrayList<String>()
-        steps.add(OnlineContent.t(c, "dialog.connecting", "正在连接至伺服器..."))
-        steps.add(OnlineContent.t(c, "dialog.logging", "正在登录至在线服务"))
-        steps.add(OnlineContent.t(c, "dialog.login.done", "登录完成"))
+        val h = ProgressCard.show(
+            activity,
+            OnlineContent.t(activity, "dialog.connecting", "正在连接至伺服器..."),
+            listOf("正在与在线服务建立连接，请稍候。")
+        )
+        val steps = listOf(
+            OnlineContent.t(activity, "dialog.logging", "正在登录至在线服务"),
+            OnlineContent.t(activity, "dialog.login.done", "登录完成")
+        )
         var idx = 0
         val tick = object : Runnable {
             override fun run() {
                 if (activity.isFinishing) {
-                    try {
-                        dialog.dismiss()
-                    } catch (ex: Exception) {
-                    }
+                    h.dismiss()
                     onDone()
                     return
                 }
-                idx += 1
                 if (idx < steps.size) {
-                    title.text = steps[idx]
+                    h.message(steps[idx])
+                    idx += 1
                     main.postDelayed(this, 560L)
                 } else {
-                    box.animate().alpha(0f).setDuration(300L).withEndAction {
-                        try {
-                            dialog.dismiss()
-                        } catch (ex: Exception) {
-                        }
-                        onDone()
-                    }.start()
+                    h.dismiss()
+                    main.postDelayed({ try { onDone() } catch (_: Exception) { } }, 560L)
                 }
             }
         }

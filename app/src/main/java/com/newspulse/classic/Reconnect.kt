@@ -55,7 +55,7 @@ object Reconnect {
         } catch (ex: Exception) {
             ""
         }
-        if (s.isBlank()) return "http://10.31.3.10:18080"
+        if (s.isBlank()) return Prefs.DEFAULT_SERVER_URL
         return s.trimEnd('/')
     }
 

@@ -2,17 +2,17 @@ package com.newspulse.classic
 
 import android.app.Activity
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * 4.0.8：播放失败 / 需要用户决策时用的白色卡片。
+ * 4.0.8：播放失败 / 需要用户决策时用的卡片。
  *
- * 不用系统 AlertDialog（黑底、样式跟应用完全不搭），
- * 固定白底深字，标题 + 原因 + 错误码 + 竖排按钮，深浅色模式都长一样。
+ * 4.0.10：从「固定白底深字」换成新版弹窗样式（和 ChoiceCard / Sheet 同一套）：
+ * 20dp 圆角 + 描边 + 左上角 4dp 橙色色条 + 标题 + 竖排按钮，
+ * 深浅主题自动跟随 Ui，不再是一张跟界面不搭的纯白卡；标题 / 原因 / 错误码 / 按钮文案原样保留。
  */
 object WhiteCard {
 
@@ -34,7 +34,7 @@ object WhiteCard {
         }
 
         val overlay = FrameLayout(a).apply {
-            setBackgroundColor(0x88000000.toInt())
+            setBackgroundColor(0x99000000.toInt())
             isClickable = true
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -42,41 +42,43 @@ object WhiteCard {
         }
         overlayRef = overlay
 
+        val accent = Ui.ORANGE
         val card = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.shape(a, 0xFFFCFCFD.toInt(), 0xE5E7EB, 22, 1)
-            setPadding(Ui.dp(a, 22), Ui.dp(a, 20), Ui.dp(a, 22), Ui.dp(a, 18))
-            elevation = Ui.dp(a, 16).toFloat()
+            background = Ui.shape(a, Ui.surface, Ui.STROKE, 20, 1)
+            setPadding(Ui.dp(a, 18), Ui.dp(a, 16), Ui.dp(a, 18), Ui.dp(a, 14))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply {
+                setMargins(Ui.dp(a, 20), 0, Ui.dp(a, 20), 0)
+            }
             isClickable = true
         }
-        val lp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.CENTER
-            marginStart = Ui.dp(a, 26)
-            marginEnd = Ui.dp(a, 26)
-        }
 
-        card.addView(TextView(a).apply {
-            text = title
-            setTextColor(0xFF111827.toInt())
-            textSize = 18f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        val head = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(android.view.View(a).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(a, 4), Ui.dp(a, 18)).apply {
+                setMargins(0, 0, Ui.dp(a, 10), 0)
+            }
+            background = Ui.shape(a, accent, 0, 2)
         })
+        head.addView(Ui.text(a, title, 17f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        card.addView(head)
+
         lines.filter { it.isNotBlank() }.forEachIndexed { i, line ->
-            card.addView(TextView(a).apply {
-                text = line
-                setTextColor(0xFF374151.toInt())
-                textSize = 13.5f
-                setLineSpacing(Ui.dp(a, 3).toFloat(), 1f)
-                setPadding(0, if (i == 0) Ui.dp(a, 10) else Ui.dp(a, 6), 0, 0)
+            card.addView(Ui.text(a, line, 13f, Ui.SUB).apply {
+                setLineSpacing(0f, 1.4f)
+                setPadding(0, if (i == 0) Ui.dp(a, 10) else Ui.dp(a, 5), 0, 0)
             })
         }
         if (code.isNotBlank()) {
             card.addView(TextView(a).apply {
                 text = code
-                setTextColor(0xFF6B7280.toInt())
+                setTextColor(Ui.MUTED)
                 textSize = 11.5f
                 typeface = android.graphics.Typeface.MONOSPACE
                 setPadding(0, Ui.dp(a, 12), 0, Ui.dp(a, 4))
@@ -85,36 +87,24 @@ object WhiteCard {
 
         actions.forEachIndexed { index, (label, act) ->
             val primary = index == 0
-            card.addView(TextView(a).apply {
-                text = label
-                gravity = Gravity.CENTER
-                textSize = 15f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(if (primary) 0xFFFFFFFF.toInt() else 0xFF1F2937.toInt())
-                background = if (primary)
-                    Ui.shape(a, 0xFF2563EB.toInt(), 0, 14)
-                else Ui.shape(a, 0x00000000, 0xD1D5DB, 14, 1)
-                setPadding(0, Ui.dp(a, 12), 0, Ui.dp(a, 12))
-                isClickable = true
-                isFocusable = true
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, Ui.dp(a, if (index == 0) 14 else 8), 0, 0) }
-                setOnClickListener {
-                    dismiss()
-                    try { act() } catch (t: Throwable) {
-                        DebugLog.e("UI", "白色卡片按钮执行失败：" + label, t)
-                    }
+            val btn: TextView = if (primary) V4.primaryButton(a, label) { }
+            else V4.outlineButton(a, label) { }
+            btn.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 46)
+            ).apply { setMargins(0, Ui.dp(a, if (index == 0) 14 else 8), 0, 0) }
+            btn.setOnClickListener {
+                dismiss()
+                try { act() } catch (t: Throwable) {
+                    DebugLog.e("UI", "失败卡片按钮执行失败：" + label, t)
                 }
-            })
+            }
+            card.addView(btn)
         }
 
-        overlay.addView(card, lp)
+        overlay.addView(card)
         host.addView(overlay)
         overlay.alpha = 0f
-        overlay.animate().alpha(1f).setDuration(160L).start()
-        card.translationY = Ui.dp(a, 18).toFloat()
-        card.animate().translationY(0f).setDuration(200L).start()
+        overlay.animate().alpha(1f).setDuration(200L).start()
+        Ui.slideDownIn(card)
     }
 }

@@ -21,7 +21,7 @@ object OnlineService {
     private val main = Handler(Looper.getMainLooper())
     private const val TIMEOUT_CONN = 5000
     private const val TIMEOUT_READ = 12000
-    private const val FALLBACK_BASE = "http://10.31.3.10:18080"
+    private const val FALLBACK_BASE = Prefs.DEFAULT_SERVER_URL
 
     fun base(ctx: Context): String {
         val s = Prefs.serverUrl().trim().trimEnd('/')
