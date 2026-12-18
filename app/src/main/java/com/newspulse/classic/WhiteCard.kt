@@ -28,9 +28,9 @@ object WhiteCard {
 
         fun dismiss() {
             val o = overlayRef ?: return
-            o.animate().alpha(0f).setDuration(150L).withEndAction {
-                (o.parent as? ViewGroup)?.removeView(o)
-            }.start()
+            o.isClickable = false
+            o.isFocusable = false
+            Ui.fadeOut(o, 150L) { (o.parent as? ViewGroup)?.removeView(o) }
         }
 
         val overlay = FrameLayout(a).apply {
@@ -103,8 +103,8 @@ object WhiteCard {
 
         overlay.addView(card)
         host.addView(overlay)
-        overlay.alpha = 0f
-        overlay.animate().alpha(1f).setDuration(200L).start()
-        Ui.slideDownIn(card)
+        try { overlay.requestFocus() } catch (_: Exception) { }
+        Ui.fadeIn(overlay, 180L)
+        Ui.popIn(card, 14, 220L)
     }
 }

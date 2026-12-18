@@ -165,6 +165,9 @@ object ServiceStatus {
     /** 给启动自检用：真发一次 /health，同步阻塞，调用方必须放后台线程。 */
     fun serverHealth(): Triple<Boolean, Long, String> = health(Prefs.serverUrl())
 
+    /** 设置页「测试连接」用：按 /health 真判在线服务，不是只敲 TCP 端口。 */
+    fun probeUrl(raw: String): Triple<Boolean, Long, String> = health(raw)
+
     private fun client(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
@@ -262,7 +265,8 @@ object ServiceStatus {
             return Triple(false, -1L, "服务器地址格式不对，需以 http:// 或 https:// 开头")
         val base = raw.trimEnd('/')
         val t0 = System.currentTimeMillis()
-        val ok = reachable("$base/health") || reachable(base)
+        // 只认在线服务器自己的 /health，不拿首页 HTML 200 冒充服务在线
+        val ok = reachable("$base/health")
         val ms = System.currentTimeMillis() - t0
         return if (ok)
             Triple(true, ms, "在线服务器已连接，往返 ${ms} 毫秒")

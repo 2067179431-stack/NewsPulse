@@ -86,7 +86,9 @@ object ChoiceCard {
                 val ov = overlayRef
                 val h = hostRef
                 if (ov != null && h != null) {
-                    Ui.fadeOut(ov, 200L) { try { h.removeView(ov) } catch (_: Exception) { } }
+                    ov.isClickable = false
+                    ov.isFocusable = false
+                    Ui.fadeOut(ov, 160L) { try { h.removeView(ov) } catch (_: Exception) { } }
                 }
                 act()
             }
@@ -112,8 +114,9 @@ object ChoiceCard {
         overlayRef = overlay
         hostRef = host
         host.addView(overlay)
-        Ui.fadeIn(overlay, 220L)
-        Ui.slideDownIn(card)
+        try { overlay.requestFocus() } catch (_: Exception) { }
+        Ui.fadeIn(overlay, 180L)
+        Ui.popIn(card, 14, 220L)
         A11y.announce(card, ModeUi.spokenAll(level, title, lines,
             realActions.map { it.first }) + "点下方按钮关闭。")
     }

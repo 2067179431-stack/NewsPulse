@@ -43,6 +43,8 @@ object HomePages {
         fun openNotifications()
         /** 首页栏之间直接跳转；列表页里没用，默认空实现。 */
         fun switchTab(id: String) { }
+        /** 原地重建当前页并保留滚动位置；默认不处理。 */
+        fun refreshPage() { }
     }
 
     fun interface Refresher {
@@ -776,14 +778,14 @@ object HomePages {
             setPadding(Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6))
         })
 
-        // 我的账户卡
+        // 我的账户卡：头像与账户页、抽屉共用同一套（自定义优先，否则默认 4 款动漫头像）
         val acc = V4.card(c, 14)
         acc.addView(Ui.horizontal(c).apply {
-            addView(Ui.text(c, "闻", 19f, Ui.WHITE, true, Gravity.CENTER).apply {
+            addView(Ui.avatarView(c, 48, Prefs.avatarPreset()).apply {
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 48), Ui.dp(c, 48)).apply {
                     setMargins(0, 0, Ui.dp(c, 12), 0)
                 }
-                background = Ui.shape(c, Ui.accentFill, 0, 24)
+                contentDescription = "头像"
             })
             val col = Ui.vertical(c).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -808,7 +810,7 @@ object HomePages {
 
         page.addView(Ui.section(c, "账户信息"))
         page.addView(mineGroup(c,
-            V4.row(c, "账户信息", "头像、墙纸与个性签名", onClick = { h.openAccount() }),
+            V4.row(c, "账户信息", "头像与个性签名", onClick = { h.openAccount() }),
             V4.row(c, "我的收藏", "${RssHub.favorites().size} 条收藏", rightText = "${RssHub.favorites().size} 条", onClick = { h.openList("favorite", "我的收藏") }),
             V4.row(c, "消息", "未读通知与公告", rightText = "查看", onClick = { h.openList("message", "消息") }),
             V4.row(c, "更多工具", "连接状态、缓存与测试", rightText = "更多", onClick = { h.openList("more", "更多工具") })
@@ -840,6 +842,7 @@ object HomePages {
             page.addView(V4.cardRow(c, "退出登录", "账号资料保留，可用原密码再登录", danger = true) {
                 confirmDanger(c, "退出登录") {
                     Account.logout()
+                    h.refreshPage()
                     h.note("已退出登录")
                 }
             })
@@ -953,9 +956,13 @@ object HomePages {
             })
             addView(col)
         })
+        val snap = ServiceStatus.current
         val items = listOf(
             Triple("启动自检完成", "网络、设备能力与在线服务已检测", "刚刚"),
-            Triple("离线模式", "当前无法使用部分在线功能", "2 分钟前"),
+            if (snap.checked && snap.service)
+                Triple("在线服务已连接", "在线登录、同步与消息拉取可用", "刚刚")
+            else
+                Triple("在线服务未连接", "当前使用本地登录，本地浏览、收藏与设置照常可用", "刚刚"),
             Triple("本地内容可用", "国内 / 国外 / 虚拟栏目仍可浏览", "刚刚")
         )
         items.forEach { (t, s, tm) ->
@@ -1042,12 +1049,13 @@ object HomePages {
         btnRow.addView(V4.outlineButton(c, "测试连接", {
             val u = input.text.toString().trim()
             if (u.isBlank()) { h.note("请先填写服务器地址"); return@outlineButton }
-            h.note("正在测试连接…")
-            Intranet.measure(u) { r ->
+            h.note("正在检测在线服务…")
+            Thread {
+                val r = ServiceStatus.probeUrl(u)
                 main.post {
-                    h.note(if (r.ok) "连接成功 · ${r.connectMs} ms" else "连接失败 · 请检查地址或网络")
+                    h.note(if (r.first) "在线服务可连接 · 往返 ${r.second} 毫秒" else r.third)
                 }
-            }
+            }.start()
         }).apply {
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 44), 1f).apply {
                 setMargins(0, 0, Ui.dp(c, 8), 0)
@@ -1055,7 +1063,14 @@ object HomePages {
         })
         btnRow.addView(V4.primaryButton(c, "保存", {
             Prefs.setServerUrl(input.text.toString())
-            h.note("服务器地址已保存并立即应用")
+            input.setText(Prefs.serverUrl())
+            h.note("正在保存并检测在线服务…")
+            ServiceStatus.refresh(c.applicationContext, force = true) { snap ->
+                main.post {
+                    h.note(if (snap.service) "服务器地址已保存，在线服务已连接"
+                           else "服务器地址已保存，当前连不上在线服务")
+                }
+            }
         }).apply {
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 44), 1f)
         })
@@ -1092,8 +1107,8 @@ object HomePages {
         listOf("标准" to 100, "大字" to 115, "特大" to 130).forEachIndexed { i, (label, v) ->
             fontRow.addView(V4.chip(c, label, curFont == v) {
                 Prefs.setFontPercent(v)
+                h.refreshPage()
                 h.note("字号已切换为${label}（$v%）")
-                act?.recreate()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 36), 1f).apply {
                     setMargins(0, 0, if (i < 2) Ui.dp(c, 8) else 0, 0)
@@ -1141,9 +1156,11 @@ object HomePages {
                 Prefs.setTtsEnabled(on)
                 if (on) {
                     ElderTts.speak("今天的新闻。这是正文字号的显示效果。")
+                    h.refreshPage()
                     h.note("朗读已开启")
                 } else {
                     ElderTts.stop()
+                    h.refreshPage()
                     h.note("朗读已关闭")
                 }
             }).apply {
@@ -1154,8 +1171,8 @@ object HomePages {
             addView(V4.outlineButton(c, if (Prefs.ttsEnabled()) "朗读：开" else "朗读：关", {
                 Prefs.setTtsEnabled(!Prefs.ttsEnabled())
                 if (!Prefs.ttsEnabled()) ElderTts.stop()
+                h.refreshPage()
                 h.note(if (Prefs.ttsEnabled()) "朗读已开启" else "朗读已关闭")
-                act?.recreate()
             }).apply {
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 44), 1f)
             })
@@ -1166,20 +1183,25 @@ object HomePages {
         page.addView(Ui.section(c, "更多设置"))
         val other = V4.card(c, 4)
         other.addView(V4.row(c, "通知权限", if (Notify.hasPermission(c)) "已开启" else "未开启 · 点此申请", rightText = "", onClick = {
-            if (act != null) Notify.ensurePermission(act) else h.note("请到播放页开启通知权限")
+            if (act == null) h.note("请到播放页开启通知权限")
+            else if (Notify.hasPermission(c)) h.note("通知权限已开启")
+            else Notify.ensurePermission(act)
         }))
         other.addView(Ui.divider(c))
         other.addView(V4.row(c, "新闻推送", if (Prefs.newsNotify()) "已开启（退到后台后推送）" else "关闭", onClick = {
             Prefs.setNewsNotify(!Prefs.newsNotify())
             if (Prefs.newsNotify() && act != null) Notify.ensurePermission(act)
-            h.note(if (Prefs.newsNotify()) "新闻推送已开启" else "新闻推送已关闭")
-            act?.recreate()
+            val on = Prefs.newsNotify()
+            h.refreshPage()
+            h.note(if (on) "新闻推送已开启" else "新闻推送已关闭")
         }))
         other.addView(Ui.divider(c))
         other.addView(V4.row(c, "动画效果", if (Ui.Anim.enabled) "开" else "关（降级）", onClick = {
             Ui.Anim.enabled = !Ui.Anim.enabled
             Prefs.setAnim(Ui.Anim.enabled)
-            h.note(if (Ui.Anim.enabled) "动画已开启" else "动画已关闭")
+            val on = Ui.Anim.enabled
+            h.refreshPage()
+            h.note(if (on) "动画已开启" else "动画已关闭")
         }))
         other.addView(Ui.divider(c))
         other.addView(V4.row(c, "模式切换", "${Prefs.modeAxisLabel()} · ${Prefs.modeDetailLabel()}", onClick = {
@@ -1195,6 +1217,7 @@ object HomePages {
             page.addView(V4.cardRow(c, "退出登录", "账号资料保留，可用原密码再登", danger = true) {
                 confirmDanger(c, "退出登录") {
                     Account.logout()
+                    h.refreshPage()
                     h.note("已退出登录")
                 }
             })
@@ -1226,9 +1249,17 @@ object HomePages {
                 (if (Intranet.lastProbeMs >= 0) "${Intranet.lastProbeMs} ms" else "未测"),
             rightText = if (Intranet.lastProbeMs >= 0) "${Intranet.lastProbeMs} ms" else "未测"))
         g1.addView(Ui.divider(c))
-        g1.addView(V4.row(c, "8084 未能连接至内网", if (Intranet.lanReachable) "未触发" else "待判定"))
+        val svc = ServiceStatus.current
+        g1.addView(V4.row(c, "8084 未能连接至内网",
+            if (Intranet.lanReachable) "内网可达，不触发" else "内网不可达，启动时提示",
+            rightText = if (Intranet.lanReachable) "正常" else "未连接"))
         g1.addView(Ui.divider(c))
-        g1.addView(V4.row(c, "在线服务器", if (Prefs.serverConfigured()) Prefs.serverUrl() else "未配置", rightText = if (Prefs.serverConfigured()) "已配置" else "未配置"))
+        val svcDetail = if (svc.service)
+            (if (svc.pingMs > 0) "往返 ${svc.pingMs} ms · 信号 ${svc.bars} 格" else "信号 ${svc.bars} 格")
+        else svc.serviceNote
+        g1.addView(V4.row(c, "在线服务器",
+            Prefs.serverUrl() + " · " + svcDetail,
+            rightText = if (svc.service) "已连接" else "未连接"))
         page.addView(g1)
 
         page.addView(Ui.section(c, "常用工具"))

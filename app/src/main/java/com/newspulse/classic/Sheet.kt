@@ -43,7 +43,6 @@ object Sheet {
             isClickable = true
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            if (cancelable) setOnClickListener { dismiss(host, overlayRef) }
         }
 
         val sheet = LinearLayout(c).apply {
@@ -106,22 +105,45 @@ object Sheet {
             ).apply { setMargins(0, Ui.dp(c, 10), 0, 0) }
             btn.setOnClickListener {
                 val text = edit?.text?.toString().orEmpty()
-                dismiss(host, overlayRef)
+                dismiss(host, overlayRef, sheet)
                 act(text)
             }
             sheet.addView(btn)
         }
 
         overlayRef = overlay
+        if (cancelable) {
+            overlay.setOnClickListener { dismiss(host, overlayRef, sheet) }
+            overlay.isFocusableInTouchMode = true
+            overlay.setOnKeyListener { _, keyCode, ev ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK && ev.action == android.view.KeyEvent.ACTION_UP) {
+                    dismiss(host, overlayRef, sheet); true
+                } else false
+            }
+        }
         host.addView(overlay)
-        Ui.slideDownIn(sheet)
+        try { overlay.requestFocus() } catch (_: Exception) { }
+        Ui.fadeIn(overlay, 180L)
+        Ui.slideUpIn(sheet, 44, 220L)
         A11y.announce(sheet, "弹窗：$title。" +
             (if (lines.isNotEmpty()) lines.joinToString("。") + "。" else "") +
             actions.joinToString("，") { it.first } + "。")
     }
 
-    private fun dismiss(host: ViewGroup, overlay: FrameLayout?) {
+    private fun dismiss(host: ViewGroup, overlay: FrameLayout?, card: LinearLayout? = null) {
         val ov = overlay ?: return
-        try { host.removeView(ov) } catch (_: Exception) { }
+        // 立刻失能，退场动画期间不再拦截点击
+        ov.isClickable = false
+        ov.isFocusable = false
+        if (Ui.Anim.enabled && card != null && card.parent != null) {
+            card.animate().cancel()
+            Ui.slideDownOut(card, 40, 150L)
+            ov.animate().cancel()
+            ov.animate().alpha(0f).setDuration(150L)
+                .withEndAction { try { host.removeView(ov) } catch (_: Exception) { } }
+                .start()
+        } else {
+            try { host.removeView(ov) } catch (_: Exception) { }
+        }
     }
 }

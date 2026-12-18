@@ -21,7 +21,8 @@ import androidx.appcompat.app.AppCompatActivity
 /**
  * 4.0.4 账号页（与主壳一致的 V4 版式）：
  *  未登录 → 登录/注册入口 → 本地登录优先（离线也可用）→ 连上在线服务后自动上传本地资料
- *  已登录 → 账户信息（V4 卡片）+ 在线同步状态 + 头像/墙纸 + 双重认证
+ *  已登录 → 账户信息（V4 卡片）+ 在线服务实时状态 + 头像 + 双重认证
+ *  4.0.11：移除墙纸；在线状态统一读 ServiceStatus 实时快照，不再拿上次同步标记冒充已连接。
  */
 class AccountActivity : AppCompatActivity() {
 
@@ -29,10 +30,21 @@ class AccountActivity : AppCompatActivity() {
     private var mode = "gate"
     private var entered = false
     private var firstResume = true
+    private var savedScrollY = 0
+    private var renderedMode = ""
+    private var skipNextResumeRender = false
+    private var syncing = false
+    private var lastServiceKey: String = ""
+
+    private val svcListener: (ServiceStatus.Snapshot) -> Unit = { s ->
+        if (mode == "info" && !isFinishing && !isDestroyed) {
+            val key = s.checked.toString() + ":" + s.service.toString()
+            if (key != lastServiceKey) render()
+        }
+    }
 
     companion object {
         private const val REQ_AVATAR = 2101
-        private const val REQ_WALLPAPER = 2102
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,13 +56,31 @@ class AccountActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!firstResume && mode == "info" && Account.isLoggedIn()) render()
+        ServiceStatus.addListener(svcListener)
+        if (skipNextResumeRender) {
+            skipNextResumeRender = false
+        } else if (!firstResume && mode == "info" && Account.isLoggedIn()) {
+            render()
+        }
         firstResume = false
+        lastServiceKey = ServiceStatus.current.checked.toString() + ":" + ServiceStatus.current.service
+    }
+
+    override fun onPause() {
+        ServiceStatus.removeListener(svcListener)
+        super.onPause()
     }
 
     private fun render() {
-        // 4.0.5：点按钮重绘整页时记住原滚动位置，不再「一点就弹回最上面」
-        val keepY = if (entered) findScroll(findViewById(android.R.id.content))?.scrollY ?: 0 else 0
+        // 4.0.11：记住的是「已经真实布局过的滚动位置」；onActivityResult 和 onResume
+        // 连续重绘时，后一次不会把前一次还没 post 的 0 当成当前位置，不再弹回最上面。
+        if (entered && mode == renderedMode) {
+            val cur = findScroll(findViewById(android.R.id.content))
+            if (cur != null && cur.height > 0) savedScrollY = cur.scrollY
+        } else if (mode != renderedMode) {
+            savedScrollY = 0
+        }
+        renderedMode = mode
         val view = when (mode) {
             "info" -> infoPage()
             "login" -> loginPage()
@@ -61,9 +91,13 @@ class AccountActivity : AppCompatActivity() {
         if (!entered) { entered = true; Ui.fadeIn(view, 240L) }
         else {
             view.animate().cancel(); view.alpha = 1f
-            if (keepY > 0) {
-                val sv = findScroll(findViewById(android.R.id.content))
-                sv?.post { sv.scrollTo(0, keepY) }
+            lastServiceKey = ServiceStatus.current.checked.toString() + ":" + ServiceStatus.current.service
+            val y = savedScrollY
+            if (y > 0) {
+                view.post {
+                    val sv = findScroll(view)
+                    if (sv != null && sv.height > 0) sv.scrollTo(0, y)
+                }
             }
         }
     }
@@ -162,6 +196,7 @@ class AccountActivity : AppCompatActivity() {
                     UpdateFlow.syncLocalAccount(applicationContext) { ok ->
                         main.post {
                             if (ok) {
+                                ServiceStatus.refresh(applicationContext, force = true)
                                 Dialogs.toast(this@AccountActivity, "已同步到在线服务")
                                 if (mode == "info") render()
                             } else if (!isFinishing) {
@@ -227,6 +262,7 @@ class AccountActivity : AppCompatActivity() {
                 UpdateFlow.syncLocalAccount(applicationContext) { ok ->
                     main.post {
                         if (ok) {
+                            ServiceStatus.refresh(applicationContext, force = true)
                             Dialogs.toast(this@AccountActivity, "本地账号已创建并同步到在线服务")
                             if (mode == "info") render()
                         } else if (!isFinishing) {
@@ -268,7 +304,10 @@ class AccountActivity : AppCompatActivity() {
         val c = this as Context
         val page = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 24)) }
 
-        // 账号 Hero 卡
+        // 账号 Hero 卡：在线状态只认实时 /health 快照，持久化标记只代表「上次已同步」
+        val snap = ServiceStatus.current
+        val live = snap.checked && snap.service
+        val synced = Account.isOnline()
         val hero = V4.card(c, 16)
         hero.addView(Ui.horizontal(c).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -279,32 +318,45 @@ class AccountActivity : AppCompatActivity() {
                 }
             }
             box.addView(Ui.text(c, Account.displayName(), 19f, Ui.TEXT, true))
-            box.addView(Ui.text(c, Account.statusText() + if (Account.isOnline()) " · 在线服务已同步" else " · 本地登录", 12f,
-                if (Account.isOnline()) Ui.OK else Ui.BRAND_TEXT).apply {
+            val sub = when {
+                live && synced -> "已登录 · 在线服务已连接"
+                live -> "已登录 · 本地账号（可上传至在线服务）"
+                synced -> "已登录 · 上次已同步，当前离线"
+                else -> "已登录 · 本地登录"
+            }
+            box.addView(Ui.text(c, sub, 12f, if (live) Ui.OK else Ui.BRAND_TEXT).apply {
                 setPadding(0, Ui.dp(c, 3), 0, 0)
             })
             addView(box)
         })
-        val statusBg = if (Account.isOnline()) 0x2234D399 else 0x226EA8FF
-        hero.addView(Ui.text(c,
-            if (Account.isOnline()) "在线服务已连接：本地账号资料已上传并同步。"
-            else "本地登录模式：未连接在线服务也可正常使用；连接后会自动上传本地资料。",
-            12f, if (Account.isOnline()) Ui.OK else Ui.BRAND_TEXT).apply {
+        val statusBg = if (live) 0x2234D399 else 0x226EA8FF
+        val statusText = when {
+            live && synced -> "在线服务已连接：本地账号资料已上传并同步。"
+            live -> "在线服务已连接：本地账号尚未上传，点下方按钮即可同步。"
+            synced -> "当前连不上在线服务：已保留上次同步的在线登录态，本地功能照常使用；连上后会自动同步。"
+            else -> "本地登录模式：未连接在线服务也可正常使用；连接后会自动上传本地资料。"
+        }
+        hero.addView(Ui.text(c, statusText, 12f, if (live) Ui.OK else Ui.BRAND_TEXT).apply {
             setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8))
             background = Ui.shape(c, statusBg, 0, 10)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, Ui.dp(c, 12), 0, 0) }
         })
-        hero.addView(V4.outlineButton(c,
-            if (Account.isOnline()) "重新同步本地资料至在线服务" else "立即上传本地资料至在线服务", {
-            UpdateFlow.syncLocalAccount(applicationContext) { ok ->
-                main.post {
-                    Dialogs.toast(this, if (ok) "已上传并同步至在线服务" else "在线服务暂不可用，保持本地登录，连上后会自动上传")
-                    if (mode == "info") render()
-                }
-            }
-        }).apply {
+        val serverNote = "在线服务器：${Prefs.serverUrl()} · " +
+            if (live) (if (snap.pingMs > 0) "往返 ${snap.pingMs} 毫秒 · 信号 ${snap.bars} 格"
+                       else "信号 ${snap.bars} 格")
+            else (snap.serviceNote.ifBlank { "尚未检测" })
+        hero.addView(Ui.text(c, serverNote, 11f, Ui.MUTED).apply {
+            setPadding(Ui.dp(c, 4), Ui.dp(c, 6), Ui.dp(c, 4), 0)
+            setLineSpacing(0f, 1.25f)
+        })
+        val btnLabel = when {
+            live && synced -> "重新同步本地资料至在线服务"
+            live -> "立即上传本地资料至在线服务"
+            else -> "重新检测在线服务并同步"
+        }
+        hero.addView(V4.outlineButton(c, btnLabel) { syncOnline() }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)
             ).apply { setMargins(0, Ui.dp(c, 10), 0, 0) }
@@ -340,29 +392,28 @@ class AccountActivity : AppCompatActivity() {
             }
         })
         g1.addView(V4.row(c, SessionText.LOCAL_ACCOUNT_ROW, Account.localName().ifBlank { "未注册" }))
-        g1.addView(V4.row(c, SessionText.ONLINE_ACCOUNT_ROW, Account.onlineName().ifBlank { "未登录在线服务" }))
+        val onName = Account.onlineName()
+        g1.addView(V4.row(c, SessionText.ONLINE_ACCOUNT_ROW,
+            when {
+                onName.isBlank() -> "未登录在线服务"
+                live -> onName
+                else -> "$onName（上次在线账号，当前未连接）"
+            }))
         page.addView(g1)
 
-        // 外观
+        // 外观（4.0.11：墙纸已移除，只保留头像）
         page.addView(Ui.section(c, "外观"))
         val look = V4.card(c, 12, 12, 6)
         look.addView(Ui.text(c, "头像 · 默认 4 款", 13f, Ui.TEXT, true))
-        look.addView(presetRow(c, true))
-        look.addView(Ui.text(c, "墙纸 · 默认 4 款", 13f, Ui.TEXT, true).apply {
-            setPadding(0, Ui.dp(c, 8), 0, 0)
-        })
-        look.addView(presetRow(c, false))
+        look.addView(presetRow(c))
         look.addView(Ui.divider(c))
         look.addView(V4.row(c, "查看头像大图", "默认与自定义都支持", symbol = "◉", onClick = { MediaPreview.show(c, "avatar") }))
-        look.addView(V4.row(c, "查看墙纸大图", "默认与自定义都支持", symbol = "▣", onClick = { MediaPreview.show(c, "wallpaper") }))
-        look.addView(V4.row(c, "上传头像", "从相册选择自定义图片", symbol = "＋", onClick = { pick("avatar", REQ_AVATAR) }))
-        look.addView(V4.row(c, "上传墙纸", "从相册选择自定义图片", symbol = "＋", onClick = { pick("wallpaper", REQ_WALLPAPER) }))
-        look.addView(V4.row(c, "恢复默认头像与墙纸", "一键还原内置款", symbol = "↺", onClick = {
-            Account.clearCustom(this, "avatar")
-            Account.clearCustom(this, "wallpaper")
-            Prefs.setAvatarPreset(0); Prefs.setWallpaperPreset(0)
+        look.addView(V4.row(c, "上传头像", "从相册选择自定义图片", symbol = "＋", onClick = { pickAvatar() }))
+        look.addView(V4.row(c, "恢复默认头像", "一键还原内置款", symbol = "↺", onClick = {
+            Account.clearCustomAvatar(this)
+            Prefs.setAvatarPreset(0)
             render()
-            Dialogs.toast(this, "已恢复默认头像与墙纸")
+            Dialogs.toast(this, "已恢复默认头像")
         }))
         page.addView(look)
 
@@ -384,16 +435,13 @@ class AccountActivity : AppCompatActivity() {
                 if (can2fa) startActivity(Intent(this, TwoFactorActivity::class.java))
                 else Dialogs.toast(this, "仅在在线模式可用；可从测试模式旁路预览")
             }))
-        g2.addView(V4.row(c, "登录至在线服务",
-            if (Account.isOnline()) "已登录在线服务 · ${Account.onlineName()}" else "未登录 · 连上后自动上传本地账号",
-            symbol = "☁", onClick = {
-                UpdateFlow.syncLocalAccount(applicationContext) { ok ->
-                    main.post {
-                        Dialogs.toast(this@AccountActivity, if (ok) "已同步到在线服务" else "在线服务暂不可用，保持本地登录")
-                        if (mode == "info") render()
-                    }
-                }
-            }))
+        val onlineRowSub = when {
+            live && synced -> "已连接在线服务 · ${Account.onlineName()}"
+            live -> "在线服务可用 · 点此上传本地账号"
+            synced -> "上次已登录（${Account.onlineName()}）· 当前未连接"
+            else -> "未登录 · 连上后自动上传本地账号"
+        }
+        g2.addView(V4.row(c, "登录至在线服务", onlineRowSub, symbol = "☁", onClick = { syncOnline() }))
         page.addView(g2)
 
         // 退出 / 注销
@@ -446,7 +494,7 @@ class AccountActivity : AppCompatActivity() {
         }
     }
 
-    private fun presetRow(c: Context, avatar: Boolean): LinearLayout = Ui.horizontal(c).apply {
+    private fun presetRow(c: Context): LinearLayout = Ui.horizontal(c).apply {
         val lp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -459,27 +507,15 @@ class AccountActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             val preview = ImageView(c).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    Ui.dp(c, if (avatar) 46 else 58), Ui.dp(c, 46)
-                )
-                if (avatar) {
-                    setImageResource(Account.avatarRes(i))
-                    background = null
-                } else {
-                    background = Account.wallpaperDrawable(i)
-                    setImageBitmap(null)
-                }
-                contentDescription = (if (avatar) "默认头像" else "默认墙纸") + "${i + 1}，双击更换"
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 46), Ui.dp(c, 46))
+                setImageResource(Account.avatarRes(i))
+                background = null
+                contentDescription = "默认头像${i + 1}，双击更换"
                 setOnClickListener {
-                    if (avatar) {
-                        Account.clearCustom(c, "avatar")
-                        Prefs.setAvatarPreset(i)
-                    } else {
-                        Account.clearCustom(c, "wallpaper")
-                        Prefs.setWallpaperPreset(i)
-                    }
+                    Account.clearCustomAvatar(c)
+                    Prefs.setAvatarPreset(i)
                     render()
-                    Dialogs.toast(c, "已一键更换")
+                    Dialogs.toast(c, "已更换为默认头像${i + 1}")
                 }
             }
             cell.addView(preview)
@@ -488,14 +524,16 @@ class AccountActivity : AppCompatActivity() {
         }
     }
 
-    private fun pick(which: String, req: Int) {
+    private fun pickAvatar() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
         }
+        skipNextResumeRender = true
         try {
-            startActivityForResult(i, req)
+            startActivityForResult(i, REQ_AVATAR)
         } catch (_: Exception) {
+            skipNextResumeRender = false
             Dialogs.toast(this, "没有可用的文件选择器")
         }
     }
@@ -504,14 +542,31 @@ class AccountActivity : AppCompatActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != Activity.RESULT_OK) return
         val uri = data?.data ?: return
-        val which = when (requestCode) {
-            REQ_AVATAR -> "avatar"
-            REQ_WALLPAPER -> "wallpaper"
-            else -> return
-        }
-        val ok = Account.saveFromUri(this, uri, which)
-        Dialogs.toast(this, if (ok) "已更换，随时可以再换" else "图片读取失败")
+        if (requestCode != REQ_AVATAR) return
+        val ok = Account.saveAvatarFromUri(this, uri)
+        Dialogs.toast(this, if (ok) "头像已更换，随时可以再换" else "图片读取失败")
         if (ok) render()
+    }
+
+    /** 在线同步：成功后马上强制重探 /health，再按实时状态重绘，不再出现「同步成功但状态行还是灰的」。 */
+    private fun syncOnline() {
+        if (syncing) return
+        syncing = true
+        Dialogs.toast(this@AccountActivity, "正在检测在线服务并同步…")
+        UpdateFlow.syncLocalAccount(applicationContext) { ok ->
+            main.post {
+                syncing = false
+                if (isFinishing || isDestroyed) return@post
+                Dialogs.toast(this@AccountActivity,
+                    if (ok) "已上传并同步至在线服务"
+                    else "当前连不上在线服务，已保持本地登录，连上后会自动上传")
+                ServiceStatus.refresh(applicationContext, force = true) {
+                    main.post {
+                        if (!isFinishing && !isDestroyed && mode == "info") render()
+                    }
+                }
+            }
+        }
     }
 
     // ---------- 小控件 ----------

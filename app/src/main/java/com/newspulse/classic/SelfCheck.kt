@@ -178,9 +178,9 @@ object SelfCheck {
             val h = ServiceStatus.serverHealth()
             ServiceStatus.seed(true, lanOk, h.first, h.third, netLabel, h.second)
             main.post {
-                onResult(Result(true, capabilityOk, h.first,
-                    if (h.first) "" else "在线服务器已配置但当前连不上",
-                    configured, lanOk))
+                // degradeReason 只放「设备能力受限」原因；在线服务连不上属于离线/本地登录，
+                // 由 old 弹窗 8082 提示，不能塞进降级原因导致主界面误挂黄色降级横幅。
+                onResult(Result(true, capabilityOk, h.first, "", configured, lanOk))
             }
         }.start()
     }
@@ -364,9 +364,9 @@ object SelfCheck {
         val afterIntranet: () -> Unit = {
             if (!r.onlineOk) {
                 val reason = if (!r.serverConfigured)
-                    "在线服务器未配置（测试模式预留位）"
+                    "在线服务器未配置"
                 else
-                    ServiceStatus.current.serviceNote.ifBlank { "在线服务尚未接入" }
+                    ServiceStatus.current.serviceNote.ifBlank { "在线服务器地址已配置，但当前连不上" }
                 notice(a, LEVEL_BLUE, "使用本地账号",
                     listOf(TXT_LOGIN_1, TXT_LOGIN_2, reason,
                         ServiceStatus.describe()), CODE_LOGIN) {

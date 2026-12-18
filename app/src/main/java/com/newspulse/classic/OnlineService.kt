@@ -89,7 +89,7 @@ object OnlineService {
         }.start()
     }
 
-    /** 在线登录 / 注册。服务端按 account 建档，本地 UUID 作设备标识，不上传墙纸与封面。 */
+    /** 在线登录 / 注册。服务端按 account 建档，本地 UUID 作设备标识，不上传自定义头像图片。 */
     fun auth(ctx: Context, register: Boolean, account: String,
              onDone: (AuthResult) -> Unit) {
         val b = base(ctx)
@@ -153,7 +153,7 @@ object OnlineService {
         }.start()
     }
 
-    /** 昵称同步：不上传墙纸与封面，只同步账户资料。 */
+    /** 昵称同步：不上传自定义头像图片，只同步账户资料。 */
     fun syncProfile(ctx: Context, nickname: String, onDone: (Boolean) -> Unit) {
         val b = base(ctx)
         Thread {

@@ -207,8 +207,9 @@ object ProgressCard {
             elevation = 100f
         }
         host.addView(overlay)
-        Ui.fadeIn(overlay, 220L)
-        Ui.slideDownIn(card)
+        try { overlay.requestFocus() } catch (_: Exception) { }
+        Ui.fadeIn(overlay, 180L)
+        Ui.popIn(card, 14, 220L)
         A11y.announce(card, title + "。" + items.joinToString("。"))
         return Visual(a, host, overlay, titleView, bodyBox, bar)
     }

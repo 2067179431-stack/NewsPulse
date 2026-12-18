@@ -29,7 +29,7 @@ object SessionText {
 
     const val UPLOAD_TITLE = "是否登录在线服务"
     const val UPLOAD_BODY = "欢迎使用在线服务，在线服务登录后，您将可以使用更多的服务"
-    const val UPLOAD_NOTE1 = "注意:在线服务不上传你的墙纸及封面"
+    const val UPLOAD_NOTE1 = "注意:在线服务不上传你的自定义头像图片"
     const val UPLOAD_NOTE2 = "会上传你的账户信息、收藏等"
     const val UPLOAD_OK = "登录"
     const val UPLOAD_CANCEL = "暂不登录"

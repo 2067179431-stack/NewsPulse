@@ -68,7 +68,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(line)
-        crumb = mono(c, "测试模式 · v4.0.10", 10.5f, Ui.MUTED).apply {
+        crumb = mono(c, "测试模式 · v4.0.11", 10.5f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -103,7 +103,7 @@ class TestModeActivity : AppCompatActivity() {
             setPadding(Ui.dp(c, 10), 0, 0, 0)
         })
         addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        addView(V4.badge(c, "v4.0.10", Ui.SURFACE2, Ui.ACCENT, 10.5f))
+        addView(V4.badge(c, "v4.0.11", Ui.SURFACE2, Ui.ACCENT, 10.5f))
     }
 
     private fun mono(c: Context, s: String, size: Float, color: Int): TextView =
@@ -496,11 +496,11 @@ class TestModeActivity : AppCompatActivity() {
                         }
                     }
                 }
-                subMenu(c, body, "头像墙纸一键换（账户页）") {
+                subMenu(c, body, "头像一键换（账户页）") {
                     startActivity(Intent(c, AccountActivity::class.java))
                     setResult(listOf(
                         "已打开账户页",
-                        "4 套默认款 + 上传，随时随地一键更换",
+                        "4 套默认款 + 上传，随时一键更换",
                         "与主菜单状态同步"
                     ))
                 }

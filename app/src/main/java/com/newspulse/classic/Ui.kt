@@ -385,16 +385,63 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
 
     fun fadeIn(view: View, ms: Long = 320L, end: (() -> Unit)? = null) {
         if (!Anim.enabled) { view.alpha = 1f; end?.invoke(); return }
+        view.animate().cancel()
         view.alpha = 0f
-        view.animate().alpha(1f).setDuration(ms).withEndAction { end?.invoke() }.start()
+        view.animate().alpha(1f).setDuration(ms)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .withEndAction { end?.invoke() }.start()
     }
 
     /** 淡出 + 轻微缩小；用于所有提醒弹窗的自动渐出。 */
     fun fadeOut(view: View, ms: Long = 520L, end: (() -> Unit)? = null) {
         if (!Anim.enabled) { end?.invoke(); return }
+        view.animate().cancel()
         view.animate()
             .alpha(0f).scaleX(0.94f).scaleY(0.94f)
             .setDuration(ms)
+            .setInterpolator(android.view.animation.AccelerateInterpolator())
+            .withEndAction { end?.invoke() }
+            .start()
+    }
+
+    /** 新弹窗入场：轻微上移 + 由小到大 + 淡入，比整块从屏幕上方掉下来稳。 */
+    fun popIn(view: View, fromDp: Int = 14, ms: Long = 220L) {
+        if (!Anim.enabled) {
+            view.alpha = 1f; view.translationY = 0f
+            view.scaleX = 1f; view.scaleY = 1f
+            return
+        }
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationY = dp(view.context, fromDp).toFloat()
+        view.scaleX = 0.96f; view.scaleY = 0.96f
+        view.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(ms)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+            .withLayer()
+            .start()
+    }
+
+    /** 底部面板入场：从下方滑上来并淡入（方向不能反）。 */
+    fun slideUpIn(view: View, fromDp: Int = 48, ms: Long = 220L) {
+        if (!Anim.enabled) { view.alpha = 1f; view.translationY = 0f; return }
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationY = dp(view.context, fromDp).toFloat()
+        view.animate().alpha(1f).translationY(0f)
+            .setDuration(ms)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
+            .withLayer()
+            .start()
+    }
+
+    /** 底部面板退场：向下滑出并淡出。 */
+    fun slideDownOut(view: View, toDp: Int = 48, ms: Long = 150L, end: (() -> Unit)? = null) {
+        if (!Anim.enabled) { end?.invoke(); return }
+        view.animate().cancel()
+        view.animate().alpha(0f).translationY(dp(view.context, toDp).toFloat())
+            .setDuration(ms)
+            .setInterpolator(android.view.animation.AccelerateInterpolator())
             .withEndAction { end?.invoke() }
             .start()
     }
@@ -769,7 +816,7 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
         })
     }
 
-    /** 加载内部 filesDir 里的自定义图片（头像 / 墙纸），失败保留默认渐变。 */
+    /** 加载内部 filesDir 里的自定义头像，失败交给默认款。 */
     fun loadLocal(path: String, target: ImageView): Boolean {
         if (path.isBlank()) return false
         val bmp = try { BitmapFactory.decodeFile(path) } catch (_: Exception) { null }
@@ -778,26 +825,20 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
         return true
     }
 
-    /** 头像圆图：优先自定义上传，否则用默认款。 */
+    /** 把统一头像（自定义优先，否则内置动漫款）绑定到已有 ImageView，供抽屉等原地刷新。 */
+    fun bindAvatar(v: ImageView, preset: Int) {
+        if (!loadLocal(Prefs.avatarPath(), v)) {
+            v.setImageBitmap(null)
+            v.setImageResource(Account.avatarRes(preset))
+        }
+        v.background = null
+    }
+
+    /** 头像：优先自定义上传，否则用默认动漫款。账户页 / 我的 / 抽屉全部用这一套。 */
     fun avatarView(c: Context, sizeDp: Int, preset: Int): ImageView = ImageView(c).apply {
         layoutParams = LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp))
         scaleType = ImageView.ScaleType.CENTER_CROP
-        if (!loadLocal(Prefs.avatarPath(), this)) {
-            setImageResource(Account.avatarRes(preset))
-        }
-        // 自定义上传由 loadLocal 直接 setImageBitmap，这里不能清掉它
-        background = null
-    }
-
-    /** 墙纸横幅：优先自定义上传，否则用默认款。 */
-    fun wallpaperView(c: Context, heightDp: Int, preset: Int): ImageView = ImageView(c).apply {
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(c, heightDp)
-        )
-        scaleType = ImageView.ScaleType.CENTER_CROP
-        if (!loadLocal(Prefs.wallpaperPath(), this)) {
-            background = Account.wallpaperDrawable(preset)
-        }
+        bindAvatar(this, preset)
     }
 
     /** 老设备动画降级开关：系统「减少动画」或 API<21 时关闭。 */

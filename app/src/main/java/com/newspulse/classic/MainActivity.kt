@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     private var drawerName: TextView? = null
     private var drawerSub: TextView? = null
     private var drawerLogin: TextView? = null
+    private var drawerAvatar: ImageView? = null
     private var headerTime: TextView? = null
 
     private var refreshCard: LinearLayout? = null
@@ -52,6 +53,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     private var page = "home"
     private var strip = "featured"
     private val pageViews = HashMap<String, View>()
+    private val scrollMem = HashMap<String, Int>()
+    private var restoreScrollY = 0
     private var shownKey: String? = null
     private var lastBackAt = 0L
     private val main = Handler(Looper.getMainLooper())
@@ -70,6 +73,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         } ?: "home"
         val savedStrip = savedInstanceState?.getString("strip")
         strip = if (savedStrip != null && HomeTabs.enabled().contains(savedStrip)) savedStrip else "featured"
+        restoreScrollY = savedInstanceState?.getInt("scroll_y", 0) ?: 0
 
         drawer = DrawerLayout(this).apply {
             setBackgroundColor(Ui.pageBg)
@@ -140,12 +144,22 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
             override fun onDrawerStateChanged(newState: Int) { }
         })
         openPage(page)
+        if (restoreScrollY > 0) {
+            val y = restoreScrollY
+            restoreScrollY = 0
+            content.post {
+                val child = if (content.childCount > 0) content.getChildAt(0) else null
+                val sv = findScroll(child)
+                if (sv != null && sv.height > 0) sv.scrollTo(0, y)
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("page", page)
         outState.putString("strip", strip)
+        outState.putInt("scroll_y", currentScrollY())
     }
 
     override fun onResume() {
@@ -155,6 +169,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         main.post(clockTick)
         AppState.online = NetworkWatcher.isOnline(this)
         syncWarnBar()
+        ServiceStatus.refresh(this, force = true)
         if (page == "mine") openPage("mine")
     }
 
@@ -240,15 +255,16 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
             setBackgroundColor(Ui.surface)
             setPadding(0, Ui.dp(c, 14), 0, Ui.dp(c, 20))
         }
-        // 账户卡
+        // 账户卡：头像与账户页、「我的」统一
         val card = V4.card(c, 14, 12, 6)
         val row = Ui.horizontal(c)
-        row.addView(Ui.text(c, "闻", 18f, Ui.WHITE, true, Gravity.CENTER).apply {
+        drawerAvatar = Ui.avatarView(c, 44, Prefs.avatarPreset()).apply {
             layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 44), Ui.dp(c, 44)).apply {
                 setMargins(0, 0, Ui.dp(c, 12), 0)
             }
-            background = Ui.shape(c, Ui.accentFill, 0, 22)
-        })
+            contentDescription = "头像"
+        }
+        row.addView(drawerAvatar)
         val info = Ui.vertical(c).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -307,6 +323,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     }
 
     private fun refreshHeader() {
+        drawerAvatar?.let { Ui.bindAvatar(it, Prefs.avatarPreset()) }
         drawerName?.text = if (Account.isLoggedIn()) Account.displayName() else "本地用户"
         drawerSub?.text = if (Account.isLoggedIn()) Prefs.signature() else "未登录 · 账户信息"
         drawerLogin?.text = if (Account.isLoggedIn()) "账户" else "登录"
@@ -333,7 +350,6 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         val text: String
         when {
             !AppState.online -> text = "注意：当前处于离线模式，部分功能将不可用，请您留意"
-            !Intranet.lanReachable && AppState.online -> text = "未连接至内网，部分服务将走外网，请您留意"
             AppState.degrade -> text = SelfCheck.TXT_DEGRADE
             else -> text = ""
         }
@@ -403,8 +419,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         val first = if (content.childCount > 0) content.getChildAt(0) else null
         val swipe = first as? SwipeRefreshLayout
         if (swipe == null) {
-            // 设置 / 我的等静态页：直接重建并提示
-            if (page == "home" || page == "live" || page == "tip") openPage(page)
+            // 设置 / 我的等静态页：原地重建，滚动位置由 openPage 记忆还原
+            openPage(page)
             return
         }
         val r = swipe.tag as? HomePages.Refresher
@@ -551,9 +567,36 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
 
     private fun cacheKey(id: String): String = if (id == "home") "home:$strip" else id
 
+    /** 找当前页最外层 ScrollView（SwipeRefreshLayout 包着的也算）。 */
+    private fun findScroll(v: View?): ScrollView? {
+        if (v is ScrollView) return v
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) {
+                val hit = findScroll(v.getChildAt(i))
+                if (hit != null) return hit
+            }
+        }
+        return null
+    }
+
+    private fun currentScrollY(): Int {
+        if (shownKey == null || content.childCount == 0) return 0
+        val sv = findScroll(content.getChildAt(0)) ?: return 0
+        return if (sv.height > 0) sv.scrollY else 0
+    }
+
     private fun openPage(id: String) {
         val key = cacheKey(id)
         val same = shownKey == key && content.childCount > 0
+        val topChild = if (content.childCount > 0) content.getChildAt(0) else null
+        // 离开/重建前记住当前页滚动位置；回来时按 key 还原，不再「点一下就弹回最上面」。
+        // 注意：同 key 的非下拉刷新页（如「我的」从账户页返回时）也会重建，同样要先记。
+        val earlyRefresh = same && topChild is SwipeRefreshLayout
+        if (!earlyRefresh && shownKey != null && topChild != null) {
+            val sv = findScroll(topChild)
+            if (sv != null && sv.height > 0) scrollMem[shownKey!!] = sv.scrollY
+        }
+        val returning = shownKey == key
         shownKey = key
         page = id
         stripHolder.visibility = if (id == "home") View.VISIBLE else View.GONE
@@ -598,10 +641,17 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         content.removeAllViews()
         content.addView(shown)
         attachRefreshCard()
-        if (!same) Ui.enterPage(content, 240L, key)
+        if (!same && !returning) Ui.enterPage(content, 240L, key)
         else {
             content.animate().cancel()
             content.alpha = 1f; content.translationY = 0f
+        }
+        val savedY = scrollMem[key] ?: 0
+        if (savedY > 0) {
+            shown.post {
+                val sv = findScroll(shown)
+                if (sv != null && sv.height > 0) sv.scrollTo(0, savedY)
+            }
         }
     }
 
@@ -689,4 +739,5 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     }
     override fun toggleNight() { switchNight() }
     override fun openNotifications() { openList("notifications", "通知") }
+    override fun refreshPage() { openPage(page) }
 }

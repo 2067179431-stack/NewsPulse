@@ -226,13 +226,24 @@ object HomeTabs {
         overlay.addView(sheet)
         overlayRef = overlay
         host.addView(overlay)
-        Ui.slideDownIn(sheet)
+        try { overlay.requestFocus() } catch (_: Exception) { }
+        Ui.fadeIn(overlay, 180L)
+        Ui.slideUpIn(sheet, 44, 220L)
     }
 
     private fun dismissPicker(host: ViewGroup, overlay: FrameLayout?) {
         if (overlay == null) return
-        overlay.animate().alpha(0f).setDuration(160L).withEndAction {
+        overlay.isClickable = false
+        overlay.isFocusable = false
+        val sheet = overlay.getChildAt(0)
+        if (Ui.Anim.enabled && sheet != null) {
+            Ui.slideDownOut(sheet, 44, 150L)
+            overlay.animate().cancel()
+            overlay.animate().alpha(0f).setDuration(150L).withEndAction {
+                try { host.removeView(overlay) } catch (_: Exception) { }
+            }.start()
+        } else {
             try { host.removeView(overlay) } catch (_: Exception) { }
-        }.start()
+        }
     }
 }

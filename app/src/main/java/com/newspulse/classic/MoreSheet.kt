@@ -158,18 +158,11 @@ object MoreSheet {
         }
         overlayRef = overlay
         host.addView(overlay)
+        try { overlay.requestFocus() } catch (_: Exception) { }
 
-        // 从底部滑入 + 淡入
-        card.translationY = Ui.dp(c, 220).toFloat()
-        card.alpha = 0f
-        if (Ui.Anim.enabled) {
-            card.animate().translationY(0f).alpha(1f).setDuration(280L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-            Ui.fadeIn(overlay, 220L)
-        } else {
-            card.translationY = 0f
-            card.alpha = 1f
-        }
+        // 从底部滑入 + 淡入（方向统一由 Ui.slideUpIn 处理）
+        Ui.fadeIn(overlay, 180L)
+        Ui.slideUpIn(card, 48, 220L)
         A11y.attach(a)
         A11y.announce(null, "已打开更多操作面板。$title。共 " +
             groups.sumOf { it.items.size } + " 个操作，底部有关闭按钮。向下滑动逐项收听。")
@@ -180,12 +173,16 @@ object MoreSheet {
      *  但 overlayRef 是 show() 的局部变量，跨作用域导致 Unresolved reference。 */
     private fun dismissSheet(host: ViewGroup, overlay: FrameLayout?) {
         val ov = overlay ?: return
+        ov.isClickable = false
+        ov.isFocusable = false
         val card = ov.getChildAt(0)
         if (Ui.Anim.enabled && card != null) {
-            card.animate().translationY(Ui.dp(host.context, 220).toFloat())
-                .alpha(0f).setDuration(220L).start()
-        }
-        Ui.fadeOut(ov, 220L) {
+            Ui.slideDownOut(card, 44, 150L)
+            ov.animate().cancel()
+            ov.animate().alpha(0f).setDuration(150L)
+                .withEndAction { try { host.removeView(ov) } catch (_: Exception) { } }
+                .start()
+        } else {
             try { host.removeView(ov) } catch (_: Exception) { }
         }
     }

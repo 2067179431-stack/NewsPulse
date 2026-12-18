@@ -130,15 +130,15 @@ object Prefs {
     fun setSign(value: String) = put("sign", value)
     fun isOfflineLogin(): Boolean = nickname().isNotBlank()
     /**
-     * v3.8.30 退出登录：会话显示态全部恢复默认（昵称/签名/头像/墙纸/在线态），
+     * v3.8.30 退出登录：会话显示态全部恢复默认（昵称/签名/头像/在线态），
      * 但保留 acc_* 注册资料，随时能用原账号密码再登。
      * 之前只清 nick/sign，acc_name 还在，displayName() 就一直显示上一个人的名字。
      */
     fun logout() {
         setNick(""); setDisplayNick(""); setSign(DEFAULT_SIGN); setLoggedIn(false)
         setOnlineLoggedIn(false); setOnlineToken(""); setOnlineAccount("")
-        setAvatarPath(""); setWallpaperPath("")
-        setAvatarPreset(0); setWallpaperPreset(0)
+        setAvatarPath("")
+        setAvatarPreset(0)
     }
 
     // 测试模式密码（仅本地演示校验，不是安全机制）
@@ -225,15 +225,11 @@ object Prefs {
         setAccName(""); setAccAccount(""); setAccPassHash(""); setAccUuid("")
     }
 
-    // ---------- 头像 / 墙纸：默认款索引 + 自定义图片（内部 filesDir 路径） ----------
+    // ---------- 头像：默认款索引 + 自定义图片（内部 filesDir 路径） ----------
     fun avatarPreset(): Int = sp.getInt("avatar_preset", 0)
     fun setAvatarPreset(value: Int) { sp.edit().putInt("avatar_preset", value).apply() }
-    fun wallpaperPreset(): Int = sp.getInt("wallpaper_preset", 0)
-    fun setWallpaperPreset(value: Int) { sp.edit().putInt("wallpaper_preset", value).apply() }
     fun avatarPath(): String = str("avatar_path", "")
     fun setAvatarPath(value: String) = put("avatar_path", value)
-    fun wallpaperPath(): String = str("wallpaper_path", "")
-    fun setWallpaperPath(value: String) = put("wallpaper_path", value)
 
     // ---------- TOTP 双重认证（在线模式才可用） ----------
     fun totpEnabled(): Boolean = bool("totp_enabled", false)

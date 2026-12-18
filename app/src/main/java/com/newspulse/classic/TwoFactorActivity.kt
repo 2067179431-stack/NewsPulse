@@ -12,14 +12,15 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 
@@ -333,20 +334,85 @@ open class TwoFactorActivity : AppCompatActivity() {
         b.addView(action(c, "返回总览") { page = 0; render() })
     }
 
-    /** 放大二维码：白底大图，弱光 / 老设备屏幕上更好扫。 */
+    /** 放大二维码：新版弹窗样式（圆角卡片 + 4dp 色条标题 + 关闭按钮），不再用系统 AlertDialog。 */
     private fun showQrLarge(c: Context, uri: String) {
-        val big = QrCode.bitmap(uri, Ui.dp(c, 320)) ?: return
-        val iv = ImageView(c).apply {
+        val big = QrCode.bitmap(uri, Ui.dp(c, 260)) ?: return
+        if (isFinishing || isDestroyed) return
+        val host = findViewById<ViewGroup>(android.R.id.content) ?: return
+        var overlayRef: FrameLayout? = null
+        var closed = false
+        fun dismiss() {
+            if (closed) return
+            closed = true
+            val o = overlayRef ?: return
+            o.isClickable = false
+            o.isFocusable = false
+            Ui.fadeOut(o, 150L) { try { (o.parent as? ViewGroup)?.removeView(o) } catch (_: Exception) { } }
+        }
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(0x99000000.toInt())
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isClickable = true
+            isFocusableInTouchMode = true
+            setOnKeyListener { _, keyCode, ev ->
+                if (keyCode == KeyEvent.KEYCODE_BACK && ev.action == KeyEvent.ACTION_UP) {
+                    dismiss(); true
+                } else false
+            }
+        }
+        overlayRef = overlay
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(this@TwoFactorActivity, Ui.surface, Ui.STROKE, 20, 1)
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 14))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply { setMargins(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0) }
+            isClickable = true
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(View(c).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 4), Ui.dp(c, 18)).apply {
+                setMargins(0, 0, Ui.dp(c, 10), 0)
+            }
+            background = Ui.shape(c, Ui.ACCENT, 0, 2)
+        })
+        head.addView(Ui.text(c, "扫码绑定 · 双重认证", 17f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        card.addView(head)
+        card.addView(ImageView(c).apply {
             setImageBitmap(big)
             setBackgroundColor(Color.WHITE)
-            val p = Ui.dp(c, 12)
+            val p = Ui.dp(c, 10)
             setPadding(p, p, p, p)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "双重认证绑定二维码"
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 260), Ui.dp(c, 260)).apply {
+                setMargins(0, Ui.dp(c, 14), 0, 0)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        })
+        val close = V4.primaryButton(c, "关闭") { }
+        close.setOnClickListener {
+            ModeUi.confirmBuzz(this@TwoFactorActivity)
+            dismiss()
         }
-        AlertDialog.Builder(this).setCancelable(false)
-            .setTitle("扫码绑定 · 双重认证")
-            .setView(iv)
-            .setPositiveButton("关闭", null)
-            .show()
+        close.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 46)
+        ).apply { setMargins(0, Ui.dp(c, 14), 0, 0) }
+        card.addView(close)
+        overlay.addView(card)
+        host.addView(overlay)
+        try { overlay.requestFocus() } catch (_: Exception) { }
+        Ui.fadeIn(overlay, 180L)
+        Ui.popIn(card, 14, 220L)
+        A11y.announce(card, "扫码绑定二维码，已放大。点关闭按钮返回。")
     }
 
     private fun renderVerify(c: Context, b: LinearLayout) {

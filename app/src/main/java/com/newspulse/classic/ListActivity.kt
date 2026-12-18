@@ -6,9 +6,11 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
@@ -23,20 +25,18 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     private lateinit var bodyHost: FrameLayout
     private var kind = "latest"
     private var pageTitle = "最新"
+    private var pendingScrollY = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.applyNight(this)
         kind = intent.getStringExtra("kind").orEmpty().ifBlank { "latest" }
         pageTitle = intent.getStringExtra("title").orEmpty().ifBlank { HomePages.titleFor(kind) }
+        pendingScrollY = savedInstanceState?.getInt("scroll_y", 0) ?: 0
 
         // 复用主壳整套页面的直接渲染（自带标题）
         when (kind) {
-            "settings" -> { setContentView(HomePages.settings(this)); return }
-            "more" -> { setContentView(HomePages.moreTools(this)); return }
-            "notifications" -> { setContentView(HomePages.notifications(this)); return }
-            "favorite" -> { setContentView(HomePages.favorite(this)); return }
-            "message" -> { setContentView(HomePages.message(this)); return }
+            "settings", "more", "notifications", "favorite", "message" -> { showStatic(kind); return }
         }
 
         val root = LinearLayout(this).apply {
@@ -94,6 +94,52 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             kind == "live" -> showSimpleEntries(NewsSources.live()) { e -> openEntry(e) }
             kind == "virtual" -> showVirtualList()
             else -> showNewsList()
+        }
+        val restore = pendingScrollY
+        pendingScrollY = 0
+        if (restore > 0) bodyHost.post {
+            val sv = findScroll(bodyHost)
+            if (sv != null && sv.height > 0) sv.scrollTo(0, restore)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("scroll_y", currentScroll())
+    }
+
+    private fun findScroll(v: View?): ScrollView? {
+        if (v is ScrollView) return v
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                val hit = findScroll(v.getChildAt(i))
+                if (hit != null) return hit
+            }
+        }
+        return null
+    }
+
+    private fun currentScroll(): Int {
+        val root = findViewById<View>(android.R.id.content)
+        val sv = findScroll(root)
+        return if (sv != null && sv.height > 0) sv.scrollY else pendingScrollY
+    }
+
+    /** 收藏 / 消息 / 设置 / 更多工具等复用页：原地重建并还原滚动位置。 */
+    private fun showStatic(kind: String) {
+        val old = currentScroll()
+        if (old > 0) pendingScrollY = old
+        when (kind) {
+            "settings" -> setContentView(HomePages.settings(this))
+            "more" -> setContentView(HomePages.moreTools(this))
+            "notifications" -> setContentView(HomePages.notifications(this))
+            "favorite" -> setContentView(HomePages.favorite(this))
+            "message" -> setContentView(HomePages.message(this))
+        }
+        val y = pendingScrollY
+        if (y > 0) {
+            val root = findViewById<View>(android.R.id.content)
+            root.post { findScroll(root)?.scrollTo(0, y) }
         }
     }
 
@@ -453,4 +499,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     }
     override fun toggleNight() { Theme.toggle(this) }
     override fun openNotifications() { openList("notifications", "通知") }
+    override fun refreshPage() {
+        if (kind in listOf("settings", "more", "notifications", "favorite", "message")) showStatic(kind)
+    }
 }

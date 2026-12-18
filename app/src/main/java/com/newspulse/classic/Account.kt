@@ -3,7 +3,6 @@ package com.newspulse.classic
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
@@ -13,18 +12,12 @@ import java.util.UUID
 /**
  * 本地账号体系：不存明文密码；连上服务器后可上传为在线账号。
  * 登录标识支持「账号 / 用户名 / UUID」三种；注册后 UUID 延迟发行（演示流程）。
- * 头像与墙纸：4 套默认款 + 从系统文件选择器上传，随时一键更换，只存内部 filesDir。
+ * 头像：4 套默认动漫款 + 从系统文件选择器上传，随时一键更换，只存内部 filesDir。
+ * 4.0.11：墙纸功能已移除。
  */
 object Account {
 
     const val PRESET_COUNT = 4
-
-    private val presetPairs = arrayOf(
-        intArrayOf(0xFF3730A3.toInt(), 0xFF8B5CF6.toInt()),
-        intArrayOf(0xFF0F766E.toInt(), 0xFF22D3EE.toInt()),
-        intArrayOf(0xFFB45309.toInt(), 0xFFF5B544.toInt()),
-        intArrayOf(0xFF334155.toInt(), 0xFF64748B.toInt())
-    )
 
     fun isLoggedIn(): Boolean = Prefs.isLoggedIn()
     /** v3.8.29：是否已登录在线服务。在线时「本地账号」相关行不显示。 */
@@ -107,20 +100,9 @@ object Account {
     /** 注销：连本地账号资料一起清掉，之后必须重新注册。 */
     fun erase() { Prefs.eraseAccount() }
 
-    // ---------- 默认款 ----------
+    // ---------- 默认头像 ----------
 
-    fun presetDrawable(idx: Int, round: Boolean): GradientDrawable {
-        val p = presetPairs[((idx % PRESET_COUNT) + PRESET_COUNT) % PRESET_COUNT]
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR, p).apply {
-            if (round) {
-                setShape(GradientDrawable.OVAL)
-            } else {
-                cornerRadius = 18f
-            }
-        }
-    }
-
-    /** 4 款动漫默认头像（男 2 / 女 2），工程内置 PNG；越界回退到渐变款。 */
+    /** 4 款动漫默认头像（男 2 / 女 2），工程内置 PNG。 */
     fun avatarRes(idx: Int): Int = when (((idx % PRESET_COUNT) + PRESET_COUNT) % PRESET_COUNT) {
         0 -> R.drawable.avatar_preset_1
         1 -> R.drawable.avatar_preset_2
@@ -128,23 +110,12 @@ object Account {
         else -> R.drawable.avatar_preset_4
     }
 
-    fun avatarDrawable(idx: Int): GradientDrawable = presetDrawable(idx, true)
-    fun wallpaperDrawable(idx: Int): GradientDrawable = presetDrawable(idx, false)
+    // ---------- 自定义头像 ----------
 
-    // ---------- 自定义图片 ----------
+    private fun avatarFile(c: Context): File = File(c.filesDir, "avatar.png")
 
-    private fun file(c: Context, which: String): File =
-        File(c.filesDir, if (which == "avatar") "avatar.png" else "wallpaper.png")
-
-    private fun pathFor(which: String): String =
-        if (which == "avatar") Prefs.avatarPath() else Prefs.wallpaperPath()
-
-    private fun setPath(which: String, p: String) {
-        if (which == "avatar") Prefs.setAvatarPath(p) else Prefs.setWallpaperPath(p)
-    }
-
-    fun customBitmap(which: String): Bitmap? {
-        val p = pathFor(which)
+    fun customAvatar(): Bitmap? {
+        val p = Prefs.avatarPath()
         if (p.isBlank()) return null
         val f = File(p)
         if (!f.exists()) return null
@@ -152,7 +123,7 @@ object Account {
     }
 
     /** 从系统文件选择器拿到的 Uri 复制进内部存储，等比压缩，避免大图 OOM。 */
-    fun saveFromUri(c: Context, uri: Uri, which: String): Boolean {
+    fun saveAvatarFromUri(c: Context, uri: Uri): Boolean {
         return try {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             c.contentResolver.openInputStream(uri)?.use {
@@ -165,21 +136,21 @@ object Account {
             val bmp = c.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, opts2)
             } ?: return false
-            val dest = file(c, which)
+            val dest = avatarFile(c)
             FileOutputStream(dest).use { out ->
                 bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
             }
             bmp.recycle()
-            setPath(which, dest.absolutePath)
+            Prefs.setAvatarPath(dest.absolutePath)
             true
         } catch (_: Exception) {
             false
         }
     }
 
-    fun clearCustom(c: Context, which: String) {
-        try { file(c, which).delete() } catch (_: Exception) {}
-        setPath(which, "")
+    fun clearCustomAvatar(c: Context) {
+        try { avatarFile(c).delete() } catch (_: Exception) {}
+        Prefs.setAvatarPath("")
     }
 
     /** v3.8.31：全部页面统一读 SessionText，不再各写一套来源后缀。 */
