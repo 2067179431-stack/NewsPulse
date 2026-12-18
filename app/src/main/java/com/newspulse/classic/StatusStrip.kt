@@ -208,14 +208,8 @@ class StatusStripView(c: Context) : LinearLayout(c) {
         internalStatus.contentDescription = "内网连接，${if (s.internal) "已连接" else "未连接"}"
         serviceStatus.contentDescription = "在线服务，${if (s.service) "已连接" else "未连接"}"
 
-        // —— 三格信号 ——
-        val lit = when {
-            !s.checked -> 0
-            s.bars >= 4 -> 3     // 4~6 格映射三格全绿
-            s.bars >= 2 -> 2     // 2~3 格映射两格绿
-            s.bars == 1 -> 1     // 1 格映射一格黄
-            else -> 0
-        }
+        // —— 三格信号：0..3 直接来自 ServiceStatus（公开新闻源延迟，与在线服务无关） ——
+        val lit = if (!s.checked) 0 else s.bars.coerceIn(0, 3)
         bars.lit = lit
         bars.invalidate()
         bars.contentDescription = when (lit) {
