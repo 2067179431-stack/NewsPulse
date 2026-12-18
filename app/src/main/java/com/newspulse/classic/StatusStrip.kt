@@ -4,22 +4,26 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * 4.0 状态行（只在首页壳内嵌）：左侧「版本更新：拾闻 4.0 正式版已上线」，
- * 右侧 3 格信号 + 「内网」「服务」两枚描边胶囊。
- * 其它独立页（详情、列表、播放器、设置等）按 4.0 设计稿不再显示状态行。
+ * 4.0 状态行（只在首页壳内嵌）：
+ *  - 左侧：公告栏，默认隐藏（没有公告时连轮廓都不显示）；有公告时显示彩色描边胶囊 + 单行彩色滚动文字。
+ *  - 右侧：两个纯状态文字「内网连接」「在线服务」+ 三格信号。
+ *    · 内网连接：已连接蓝色，未连接灰色
+ *    · 在线服务：已连接绿色，未连接灰色
+ *    · 信号：三格绿（满格）/ 两格绿 / 一格黄 / 无信号灰格 + 红斜杠
+ * 这两个状态不是按钮，不可点击、不带胶囊底色。
  */
 class StatusStripView(c: Context) : LinearLayout(c) {
 
@@ -27,10 +31,17 @@ class StatusStripView(c: Context) : LinearLayout(c) {
 
     private val main = Handler(Looper.getMainLooper())
     private val scale = if (ModeUi.elder()) 1.2f else 1f
-    private val announce: TextView
-    private val internalChip: TextView
-    private val serviceChip: TextView
+
+    private val announceBox: LinearLayout
+    private val announcePill: LinearLayout
+    private val announceDot: View
+    private val announceBadge: TextView
+    private val announceLine: View
+    private val marquee: MarqueeTextView
+    private val internalStatus: TextView
+    private val serviceStatus: TextView
     private val bars: Signal3View
+
     val stripHeight: Int = Ui.dp(c, (40 * scale).toInt())
     internal var fullscreenHidden = false
 
@@ -51,74 +62,97 @@ class StatusStripView(c: Context) : LinearLayout(c) {
         setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 10), 0)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
 
-        announce = TextView(c).apply {
-            textSize = 11.5f * scale
-            setLineSpacing(0f, 1.0f)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        // 左侧公告容器永远占 weight=1；没有公告时只隐藏里面的胶囊，右侧状态依然贴右。
+        announceBox = LinearLayout(c).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                marginEnd = Ui.dp(c, 4)
+            }
         }
-        addView(announce)
+        announcePill = LinearLayout(c).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 26))
+            setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 6), 0)
+            visibility = View.GONE
+        }
+        announceDot = View(c).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 6), Ui.dp(c, 6)).apply {
+                marginEnd = Ui.dp(c, 5)
+            }
+        }
+        announceBadge = TextView(c).apply {
+            text = "公告"
+            textSize = 10.5f * scale
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            isSingleLine = true
+            gravity = Gravity.CENTER_VERTICAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        announceLine = View(c).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 1), Ui.dp(c, 10)).apply {
+                marginStart = Ui.dp(c, 6)
+                marginEnd = Ui.dp(c, 6)
+            }
+        }
+        marquee = MarqueeTextView(c).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+            gravity = Gravity.CENTER_VERTICAL
+            includeFontPadding = false
+            textSize = 11f * scale
+            setSingleLine(true)
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isSelected = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        announcePill.addView(announceDot)
+        announcePill.addView(announceBadge)
+        announcePill.addView(announceLine)
+        announcePill.addView(marquee)
+        announceBox.addView(announcePill)
+        addView(announceBox)
 
-        internalChip = chip(c, "内网")
-        serviceChip = chip(c, "服务")
-        addView(internalChip)
-        addView(serviceChip)
+        internalStatus = statusLabel(c, "内网连接")
+        serviceStatus = statusLabel(c, "在线服务")
+        addView(internalStatus)
+        addView(serviceStatus)
 
         bars = Signal3View(c, 2f * scale).apply {
             layoutParams = LayoutParams(Ui.dp(c, 24), Ui.dp(c, 18)).apply {
-                marginStart = Ui.dp(c, 4)
+                marginStart = Ui.dp(c, 2)
             }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
         addView(bars)
 
-        internalChip.setOnClickListener {
-            val s = ServiceStatus.current
-            val act = context as? Activity
-            if (act != null && !act.isFinishing) {
-                ChoiceCard.show(act, SelfCheck.LEVEL_BLUE, "内网状态", listOf(
-                    s.internalNote.ifBlank { if (s.internal) "当前已连接内网" else "当前未连接内网" },
-                    "信号：${s.signalNote.ifBlank { s.bars.toString() + " 格" }}",
-                    "只有连上内网（WiFi 内网 / WAPI 内网 / VPN 内网）才能播放内网直播流。"
-                ), listOf("知道了" to { }))
-            }
-        }
-        serviceChip.setOnClickListener {
-            val s = ServiceStatus.current
-            val act = context as? Activity
-            if (act != null && !act.isFinishing) {
-                ChoiceCard.show(act, SelfCheck.LEVEL_BLUE, "在线服务状态", listOf(
-                    s.serviceNote.ifBlank { if (s.service) "在线服务连接正常" else "在线服务未连接" },
-                    "新闻抓取与正文阅读不受在线服务影响，离线也能查看上次缓存。",
-                    "版本：${AppVer.LINE}"
-                ), listOf("知道了" to { }))
-            }
-        }
         render(ServiceStatus.current)
     }
 
-    private fun chip(c: Context, name: String): TextView =
-        Ui.text(c, name, 11f * scale, Ui.SUB, false, Gravity.CENTER).apply {
-            background = Ui.shape(c, Ui.chip, Ui.STROKE, 8, 1)
-            setPadding(Ui.dp(c, 9), Ui.dp(c, 4), Ui.dp(c, 9), Ui.dp(c, 4))
-            minHeight = Ui.dp(c, 24)
-            minWidth = Ui.dp(c, 42)
-            isClickable = true
-            isFocusable = true
+    private fun statusLabel(c: Context, name: String): TextView =
+        TextView(c).apply {
+            text = name
+            textSize = 11.5f * scale
+            typeface = android.graphics.Typeface.DEFAULT
+            includeFontPadding = false
+            isSingleLine = true
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, 0)
+            background = null
+            isClickable = false
+            isFocusable = false
+            isLongClickable = false
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = Ui.dp(c, 6)
+                marginEnd = Ui.dp(c, 9)
             }
-            contentDescription = "$name，双击查看详情"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
     fun retheme() {
         setBackgroundColor(Ui.pageBg)
-        internalChip.background = Ui.shape(context, Ui.chip, Ui.STROKE, 8, 1)
-        serviceChip.background = Ui.shape(context, Ui.chip, Ui.STROKE, 8, 1)
-        internalChip.setTextColor(Ui.SUB)
-        serviceChip.setTextColor(Ui.SUB)
-        announce.setTextColor(Ui.SUB)
         render(ServiceStatus.current)
     }
 
@@ -135,43 +169,90 @@ class StatusStripView(c: Context) : LinearLayout(c) {
     }
 
     private fun render(s: ServiceStatus.Snapshot) {
-        val sb = SpannableStringBuilder()
-        val a = "版本更新："
-        val b = "拾闻 4.0 正式版已上线"
-        sb.append(a)
-        sb.setSpan(ForegroundColorSpan(Ui.ACCENT), 0, a.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        sb.append(b)
-        sb.setSpan(ForegroundColorSpan(0xFFFFB86B.toInt()), a.length, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        announce.text = sb
-        announce.contentDescription = "$a$b"
+        // —— 顶部滚动公告：默认不显示，有通知才出现 ——
+        val items = Announcements.load()
+        if (items.isEmpty()) {
+            announcePill.visibility = View.GONE
+            announcePill.contentDescription = null
+            marquee.text = ""
+        } else {
+            val primary = Announcements.primary(items.first().kind)
+            val secondary = Announcements.secondary(items.first().kind)
+            announcePill.visibility = View.VISIBLE
+            announcePill.background = Ui.shape(context, Ui.surface, primary, 12, 1)
+            announceDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(primary)
+            }
+            announceBadge.setTextColor(primary)
+            announceLine.setBackgroundColor(Ui.STROKE)
+            val sb = SpannableStringBuilder()
+            items.forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    val sep = "　•　"
+                    val st = sb.length
+                    sb.append(sep)
+                    sb.setSpan(ForegroundColorSpan(Ui.MUTED), st, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                sb.append(Announcements.colored(item))
+            }
+            marquee.setText(sb)
+            marquee.isSelected = true
+            announcePill.contentDescription = "公告：" + items.joinToString("；") { it.text }
+            // 让次要色也参与（供调试/主题切换时一眼可见）
+            announceBadge.tag = secondary
+        }
 
-        val online = s.checked && s.bars > 0 && s.service
+        // —— 内网连接 / 在线服务：纯状态文字，颜色区分 ——
+        internalStatus.setTextColor(if (s.internal) Ui.BRAND_TEXT else Ui.MUTED)
+        serviceStatus.setTextColor(if (s.service) Ui.OK else Ui.MUTED)
+        internalStatus.contentDescription = "内网连接，${if (s.internal) "已连接" else "未连接"}"
+        serviceStatus.contentDescription = "在线服务，${if (s.service) "已连接" else "未连接"}"
+
+        // —— 三格信号 ——
         val lit = when {
             !s.checked -> 0
-            s.bars >= 4 -> 3
-            s.bars >= 1 -> 2
+            s.bars >= 4 -> 3     // 4~6 格映射三格全绿
+            s.bars >= 2 -> 2     // 2~3 格映射两格绿
+            s.bars == 1 -> 1     // 1 格映射一格黄
             else -> 0
         }
         bars.lit = lit
-        bars.online = online
         bars.invalidate()
-        bars.contentDescription = if (lit == 0) "信号，无信号" else "信号，$lit 格"
-        internalChip.contentDescription = "内网，${if (s.internal) "已连接" else "未连接"}，双击查看详情"
-        serviceChip.contentDescription = "服务，${if (s.service) "已连接" else "未连接"}，双击查看详情"
+        bars.contentDescription = when (lit) {
+            3 -> "信号，三格，满格"
+            2 -> "信号，两格"
+            1 -> "信号，一格，较弱"
+            else -> "信号，无信号"
+        }
         contentDescription = ServiceStatus.describe(s)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        StatusStrip.register(this)
     }
 
     override fun onDetachedFromWindow() {
         main.removeCallbacks(tick)
+        StatusStrip.unregister(this)
         ServiceStatus.removeListener(listener)
         super.onDetachedFromWindow()
     }
 }
 
-/** 4.0 三格信号：无信号时灰 + 红色细斜杠。 */
+/** 单行跑马灯：常驻焦点/选中，保证在状态行里也能滚动。 */
+private class MarqueeTextView(c: Context) : TextView(c) {
+    override fun isFocused(): Boolean = true
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        isSelected = true
+    }
+}
+
+/** 4.0 三格信号：三格绿 / 两格绿 / 一格黄 / 无信号灰格 + 红斜杠。 */
 private class Signal3View(c: Context, private val weight: Float) : View(c) {
     var lit = 0
-    var online = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(cv: Canvas) {
@@ -182,19 +263,21 @@ private class Signal3View(c: Context, private val weight: Float) : View(c) {
         val gap = w * 0.11f
         val base = h * 0.92f
         val hs = floatArrayOf(h * 0.36f, h * 0.56f, h * 0.78f)
-        val on = 0xFF34D399.toInt()
+        val green = Ui.OK
+        val yellow = Ui.WARN
         val off = if (Ui.night) 0xFF3A4354.toInt() else 0xFFC9D2E0.toInt()
         for (i in 0 until 3) {
             p.color = when {
                 lit == 0 -> off
-                i < lit -> if (online) on else Ui.WARN
-                else -> off
+                i >= lit -> off
+                lit == 1 -> yellow          // 一格：黄色
+                else -> green               // 两格 / 三格：绿色
             }
             val x = i * (bw + gap)
             cv.drawRoundRect(x, base - hs[i], x + bw, base, 2f, 2f, p)
         }
         if (lit == 0) {
-            p.color = 0xFFF87171.toInt()
+            p.color = Ui.DANGER
             p.strokeWidth = weight
             cv.drawLine(w * 0.06f, base - h * 0.10f, w * 0.94f, h * 0.16f, p)
         }
@@ -202,10 +285,22 @@ private class Signal3View(c: Context, private val weight: Float) : View(c) {
 }
 
 object StatusStrip {
+    private val live = java.util.WeakHashMap<StatusStripView, Boolean>()
+
+    internal fun register(v: StatusStripView) { live[v] = true }
+    internal fun unregister(v: StatusStripView) { live.remove(v) }
+
     /** 4.0 不再给每个 Activity 自动加状态行：统一由 MainActivity 壳内嵌。 */
     fun attach(a: Activity): StatusStripView? = null
 
-    fun repaintAll() { }
+    /** 公告或主题变化后，让已挂载的状态行立即重绘。 */
+    fun repaintAll() {
+        try {
+            live.keys.toList().forEach { v ->
+                try { v.retheme() } catch (_: Exception) { }
+            }
+        } catch (_: Exception) { }
+    }
 
     fun onFullscreen(a: Activity, on: Boolean) { }
 }

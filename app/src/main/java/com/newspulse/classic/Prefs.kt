@@ -451,6 +451,11 @@ object Prefs {
     fun feedCacheAt(): String = str("v4_feed_cache_at", "")
     fun setFeedCacheAt(v: String) = put("v4_feed_cache_at", v)
 
+
+    /** 4.0 顶部滚动公告（JSON 字符串，空串表示当前没有公告）。 */
+    fun announcements(): String = str("v4_announcements", "")
+    fun setAnnouncements(v: String) = put("v4_announcements", v)
+
     /** 广播收藏频道 id。 */
     fun radioFav(): String = str("v4_radio_fav", "")
     fun setRadioFav(v: String) = put("v4_radio_fav", v)

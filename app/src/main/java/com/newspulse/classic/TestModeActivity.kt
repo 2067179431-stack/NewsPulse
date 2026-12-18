@@ -128,14 +128,14 @@ class TestModeActivity : AppCompatActivity() {
         "新闻源配置 · 添加/删除", "直播源配置 · 添加/删除",
         "接口预留 / 报错弹窗",
         "发现新版本弹窗", "手动更新（本地资源包）",
-        "远端更新自检", "在线服务与更新流程"
+        "远端更新自检", "在线服务与更新流程", "滚动公告预览"
     )
 
-    /** 4.0：按四大类收口，保留全部 16 个旧测试项。 */
+    /** 4.0：按四大类收口，保留全部 16 个旧测试项，并增加第 17 项「滚动公告预览」。 */
     private val groups = listOf(
         "连接与网络" to listOf(0, 7, 8),
         "内容源" to listOf(1, 2, 9, 10),
-        "客户端" to listOf(3, 4, 11),
+        "客户端" to listOf(3, 4, 11, 16),
         "旧版测试项目" to listOf(5, 6, 12, 13, 14, 15)
     )
 
@@ -147,7 +147,7 @@ class TestModeActivity : AppCompatActivity() {
         val subs = listOf(
             "网络连通、内网链路与页面预览",
             "新闻源、视频源、直播源配置与接口预留",
-            "字幕条、账号双重认证与报错弹窗",
+            "字幕条、账号双重认证、公告栏预览与报错弹窗",
             "自检、关于、版本更新与资源包流程"
         )
         groups.forEachIndexed { i, (name, members) ->
@@ -781,6 +781,50 @@ class TestModeActivity : AppCompatActivity() {
                     setResult(listOf("已触发 8095"))
                 }
                 subMenu(c, body, "退出测试模式（改过配置先自检）") { exitWithCheck() }
+            }
+            16 -> {
+                subTitle(c, "顶部滚动公告栏（4 条预留文案 · 应用到首页状态行）")
+                Announcements.TEMPLATES.forEachIndexed { idx, item ->
+                    subMenu(c, body, "文案 ${idx + 1} · ${Announcements.kindLabel(item.kind)}") {
+                        Announcements.save(listOf(item))
+                        StatusStrip.repaintAll()
+                        setResult(listOf(
+                            "已应用文案 ${idx + 1}：",
+                            item.text,
+                            "回到首页即可看到顶部彩色描边公告栏滚动；点「关闭公告」可恢复隐藏。"
+                        ))
+                    }
+                }
+                subMenu(c, body, "4 条全部拼接滚动（服务器一次下发多条时）") {
+                    val arr = org.json.JSONArray()
+                    Announcements.TEMPLATES.forEach { item ->
+                        arr.put(org.json.JSONObject().apply {
+                            put("id", item.id)
+                            put("kind", item.kind)
+                            put("text", item.text)
+                            put("active", true)
+                        })
+                    }
+                    Announcements.applyServerPayload(arr.toString())
+                    StatusStrip.repaintAll()
+                    setResult(listOf(
+                        "已启用 4 条公告，首页按顺序拼接滚动。",
+                        "服务器对接入口：Announcements.applyServerPayload(json)"
+                    ))
+                }
+                subMenu(c, body, "关闭公告（恢复默认不显示）") {
+                    Announcements.clear()
+                    StatusStrip.repaintAll()
+                    setResult(listOf("公告已关闭；首页顶部不再显示公告胶囊，右侧状态仍然贴右。"))
+                }
+                subMenu(c, body, "查看当前公告 JSON（供服务器对接）") {
+                    setResult(listOf(
+                        "Prefs key：v4_announcements",
+                        "当前内容：${Prefs.announcements().ifBlank { "（空，默认不显示公告）" }}",
+                        "服务器下发支持：JSON 数组，或 { announcements / items / data: [...] }",
+                        "字段：id、kind（service_end / maintenance / update / deprecated）、text 或 content / message / body、active"
+                    ))
+                }
             }
         }
         put(scroll(c, body))
