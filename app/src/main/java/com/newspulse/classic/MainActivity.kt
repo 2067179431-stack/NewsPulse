@@ -68,9 +68,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         page = intent.getStringExtra("page")?.takeIf {
             it == "home" || it == "live" || it == "tip" || it == "mine"
         } ?: "home"
-        strip = savedInstanceState?.getString("strip")?.takeIf {
-            it == "featured" || it == "virtual" || it == "video" || it == "2027"
-        } ?: "featured"
+        val savedStrip = savedInstanceState?.getString("strip")
+        strip = if (savedStrip != null && HomeTabs.enabled().contains(savedStrip)) savedStrip else "featured"
 
         drawer = DrawerLayout(this).apply {
             setBackgroundColor(Ui.pageBg)
@@ -435,63 +434,109 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     private fun paintStripChips() {
         stripHolder.removeAllViews()
         stripChips.clear()
-        val row = LinearLayout(this).apply {
+        val enabled = HomeTabs.enabled()
+        if (strip !in enabled) strip = "featured"
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4),
-                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 6))
+                Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 6))
         }
-        listOf("featured" to "精选", "virtual" to "虚拟", "video" to "视频").forEach { (id, label) ->
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        enabled.forEach { id ->
             val active = strip == id
-            val chip = V4.chip(this, label, active) { switchStrip(id) }
-            chip.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this@MainActivity, 36)
-            ).apply { setMargins(0, 0, Ui.dp(this@MainActivity, 8), 0) }
+            val chip: View
+            if (id == "2027") {
+                val chip27 = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = if (active) Ui.shape(this@MainActivity, Ui.accentFill, 0, 18)
+                    else Ui.shape(this@MainActivity, 0x00000000, Ui.STROKE, 18, 1)
+                    setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 6),
+                        Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 6))
+                    minimumHeight = Ui.dp(this@MainActivity, 36)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this@MainActivity, 36)
+                    ).apply { setMargins(0, 0, Ui.dp(this@MainActivity, 8), 0) }
+                    isClickable = true; isFocusable = true
+                    contentDescription = "迈进2027，新功能"
+                    setOnClickListener { Motion.pop(this); switchStrip("2027") }
+                }
+                chip27.addView(V4.blinkTag(this@MainActivity, "NEW", 0xFFFF7A45.toInt()))
+                chip27.addView(Ui.text(this@MainActivity, "迈进2027", 13.5f,
+                    if (active) Ui.WHITE else Ui.SUB, active).apply {
+                    setPadding(Ui.dp(this@MainActivity, 5), 0, 0, 0)
+                })
+                chip = chip27
+            } else {
+                val label = HomeTabs.label(id)
+                val c = V4.chip(this@MainActivity, label, active) { switchStrip(id) }
+                c.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this@MainActivity, 36)
+                ).apply { setMargins(0, 0, Ui.dp(this@MainActivity, 8), 0) }
+                c.contentDescription = label + if (active) "，当前栏目" else "，切换栏目"
+                chip = c
+            }
             stripChips[id] = chip
             row.addView(chip)
         }
-        // 迈进2027：左侧闪烁英文 NEW
-        val active27 = strip == "2027"
-        val chip27 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = if (active27) Ui.shape(this@MainActivity, Ui.accentFill, 0, 18)
-            else Ui.shape(this@MainActivity, 0x00000000, Ui.STROKE, 18, 1)
-            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 6),
-                Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 6))
-            minimumHeight = Ui.dp(this@MainActivity, 36)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this@MainActivity, 36)
-            )
-            isClickable = true; isFocusable = true
-            contentDescription = "迈进2027，新功能，第四栏"
-            setOnClickListener { Motion.pop(this); switchStrip("2027") }
-        }
-        val newTag = V4.blinkTag(this, "NEW", 0xFFFF7A45.toInt())
-        chip27.addView(newTag)
-        chip27.addView(Ui.text(this, "迈进2027", 13.5f, if (active27) Ui.WHITE else Ui.SUB, active27).apply {
-            setPadding(Ui.dp(this@MainActivity, 5), 0, 0, 0)
-        })
-        stripChips["2027"] = chip27
-        row.addView(chip27)
         val scroll = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             addView(row)
         }
-        stripHolder.addView(scroll)
+        outer.addView(scroll)
+        // 右侧固定「栏目设置」按钮：选择开通/关闭哪些栏目
+        val tune = ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_grid1)
+            setColorFilter(Ui.TEXT)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 36), Ui.dp(this@MainActivity, 36))
+            setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 8))
+            background = Ui.shape(this@MainActivity, Ui.surface, Ui.STROKE, 12, 1)
+            isClickable = true; isFocusable = true
+            contentDescription = "栏目设置，选择首页显示哪些栏目"
+            setOnClickListener {
+                Motion.pop(this)
+                HomeTabs.showPicker(this@MainActivity) {
+                    if (!HomeTabs.enabled().contains(strip)) {
+                        strip = "featured"
+                        shownKey = null
+                        openPage("home")
+                    } else {
+                        paintStripChips()
+                    }
+                }
+            }
+        }
+        outer.addView(tune)
+        stripHolder.addView(outer)
     }
 
     private fun homeStripView(which: String): View = when (which) {
         "virtual" -> HomePages.virtual(this)
         "video" -> HomePages.video(this)
         "2027" -> NewYear2027.strip(this)
+        "live" -> HomePages.liveChannels(this)
+        "audio" -> HomePages.audio(this)
+        "tip" -> HomePages.simpleList(this, HomePages.KIND_TIP)
+        "favorite" -> HomePages.favorite(this)
+        "mine" -> HomePages.mine(this)
         else -> HomePages.featured(this)
     }
 
     private fun switchStrip(id: String) {
+        if (!HomeTabs.enabled().contains(id)) return
         strip = id
         paintStripChips()
-        if (page == "home") openPage("home")
+        if (page == "home") {
+            // 切换到已缓存的其它栏目时强制重建一次，避免沿用上一栏的 SwipeRefresh 状态
+            if (shownKey == "home:$id") shownKey = null
+            openPage("home")
+        }
     }
 
     // ---------- 页面管理 ----------

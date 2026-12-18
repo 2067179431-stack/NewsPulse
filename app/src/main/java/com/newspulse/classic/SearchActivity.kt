@@ -30,37 +30,35 @@ class SearchActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Ui.applyNight(this)
         val c = this as Context
-        val root = Ui.vertical(c).apply { setBackgroundColor(Ui.WINDOW) }
+        val root = Ui.vertical(c).apply { setBackgroundColor(Ui.pageBg) }
+        root.addView(V4.topBar(c, "搜索", { finish() }))
 
-        val bar = Ui.horizontal(c).apply {
-            setBackgroundColor(Ui.topBarBg)
+        val searchCard = V4.card(c, 10, 12, 8)
+        val edit = EditText(c).apply {
+            hint = "输入关键词，实时过滤"
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.MUTED)
+            textSize = 14.5f
+            // 明确单行文本输入：之前没设 singleLine，中文输入法会把后续字
+            // 当成换行/组合提交，看起来就像「只能搜一个字」
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            isFocusableInTouchMode = true
+            background = Ui.shape(c, Ui.SURFACE2, Ui.STROKE, 12, 1)
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 9), Ui.dp(c, 12), Ui.dp(c, 9))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        this@SearchActivity.input = edit
+        searchCard.addView(Ui.horizontal(c).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-            addView(Ui.navBack(c))
-            val edit = EditText(c).apply {
-                hint = "输入关键词，实时过滤"
-                setTextColor(Ui.WHITE)
-                setHintTextColor(0xFFE8E8FF.toInt())
-                textSize = 14f
-                // 明确单行文本输入：之前没设 singleLine，中文输入法会把后续字
-                // 当成换行/组合提交，看起来就像「只能搜一个字」
-                setSingleLine(true)
-                inputType = android.text.InputType.TYPE_CLASS_TEXT
-                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-                isFocusableInTouchMode = true
-                background = Ui.rounded(0x33FFFFFF, 0, 6)
-                setPadding(Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(Ui.dp(c, 10), 0, Ui.dp(c, 8), 0) }
-            }
-            this@SearchActivity.input = edit
             addView(edit)
-            addView(Ui.text(c, "清除", 12f, Ui.WHITE, true).apply {
+            addView(Ui.text(c, "清除", 12.5f, Ui.BRAND_TEXT, true).apply {
+                setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 8))
                 setOnClickListener { input.setText("") }
             })
-        }
-        root.addView(bar)
-
+        })
+        root.addView(searchCard)
         val body = Ui.vertical(c).apply {
             setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 24))
         }
@@ -72,7 +70,7 @@ class SearchActivity : AppCompatActivity() {
             lp.setMargins(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 8))
             layoutParams = lp
         }
-        body.addView(Ui.text(c, "历史搜索", 12f, Ui.SUB, true).apply {
+        body.addView(Ui.text(c, "历史搜索", 12f, Ui.MUTED, true).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -196,7 +194,7 @@ class SearchActivity : AppCompatActivity() {
         }
         list.forEach { word ->
             historyBox.addView(Ui.text(c, word, 11f, Ui.BRAND_TEXT, false, Gravity.CENTER).apply {
-                background = Ui.rounded(Ui.chip, Ui.BRAND_TEXT, 8, Ui.dp(c, 1))
+                background = Ui.shape(c, Ui.SURFACE2, Ui.BRAND_TEXT, 12, 1)
                 setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6))
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,

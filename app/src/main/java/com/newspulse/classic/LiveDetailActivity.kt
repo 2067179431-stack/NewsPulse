@@ -223,22 +223,13 @@ class LiveDetailActivity : AppCompatActivity() {
 
     private fun build(ch: LiveSources.Channel): View {
         val c = this as Context
-        val root = Ui.vertical(c).apply { setBackgroundColor(Ui.WINDOW) }
-        root.addView(Ui.horizontal(c).apply {
-            setBackgroundColor(Ui.topBarBg)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-            addView(Ui.navBack(c))
-            addView(Ui.text(c, "直播详情", 16f, Ui.WHITE, true, Gravity.CENTER).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(Ui.navSpacer(c))
-        })
+        val root = Ui.vertical(c).apply { setBackgroundColor(Ui.pageBg) }
+        root.addView(V4.topBar(c, "直播详情", { finish() }))
 
         val body = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 24)) }
 
         // ① 频道名 / 当前状态 / 连接方式 / 网络情况
-        val info = Ui.card(c, 16)
+        val info = V4.card(c, 16)
         info.addView(Ui.text(c, ch.name, 20f, Ui.TEXT, true))
         info.addView(Ui.text(c, "${ch.typeLabel()} · M3U8 · 内网平台播出", 12f, Ui.SUB))
         info.addView(Ui.divider(c))
@@ -258,7 +249,7 @@ class LiveDetailActivity : AppCompatActivity() {
 
         // ② 状态情况
         body.addView(Ui.section(c, "状态情况"))
-        val stateCard = Ui.card(c, 12)
+        val stateCard = V4.card(c, 14)
         stateText = Ui.text(c, "状态情况：检测中…", 16f, Ui.SUB, true)
         stateNote = Ui.text(c, "正在判定网络…", 11f, Ui.SUB)
         stateCard.addView(stateText)
@@ -270,7 +261,7 @@ class LiveDetailActivity : AppCompatActivity() {
 
         // ③ 连接状态（握手 / 首字节）
         body.addView(Ui.section(c, "连接状态"))
-        val rttCard = Ui.card(c, 12)
+        val rttCard = V4.card(c, 14)
         rttText = Ui.text(c, "连接  — ms  ·  首字节  —", 16f, Ui.GREEN, true)
         rttCard.addView(rttText)
         rttCard.addView(Ui.text(
@@ -280,13 +271,13 @@ class LiveDetailActivity : AppCompatActivity() {
 
         // ④ 在本应用内打开：广播流 / 视频流两套 UI
         body.addView(Ui.section(c, "在本应用内打开"))
-        val openCard = Ui.card(c, 12)
+        val openCard = V4.card(c, 14)
         if (ch.kind == LiveSources.Kind.AUDIO) buildAudioUi(c, openCard)
         else buildVideoUi(c, openCard)
         body.addView(openCard)
 
         // ⑤ 三个操作
-        outerBtn = Ui.button(c, "用其他应用打开") { openOuter() }
+        outerBtn = V4.outlineButton(c, "用其他应用打开") { openOuter() }
         outerBtn?.let { A11y.tag(it, Talk.btnExternal()) }
         outerBtn?.let {
             it.layoutParams = LinearLayout.LayoutParams(
@@ -295,7 +286,7 @@ class LiveDetailActivity : AppCompatActivity() {
             it.gravity = Gravity.CENTER
             body.addView(it)
         }
-        val recheck = Ui.button(c, "重新检测") { recheck() }
+        val recheck = V4.primaryButton(c, "重新检测") { recheck() }
         A11y.tag(recheck, Talk.btnRecheck(env.canPlay))
         recheck.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)

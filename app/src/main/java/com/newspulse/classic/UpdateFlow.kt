@@ -260,14 +260,38 @@ object UpdateFlow {
         flushPendingAny(a)
     }
 
+    /**
+     * 4.0.4：本地账号已登录，若在线服务可达就把本地资料自动上传为在线账号。
+     * 失败不丢待办，重新 mark，下次重连继续补传。
+     */
+    fun syncLocalAccount(c: android.content.Context, onDone: (Boolean) -> Unit = {}) {
+        // 已主动退出登录时不再自动上传或顶回在线态
+        if (!Prefs.isLoggedIn()) { onDone(false); return }
+        val pending = PendingUpload.take(c)
+        val n = (pending ?: Prefs.accName().ifBlank { Prefs.nickname() }).trim()
+        if (n.isEmpty()) { onDone(false); return }
+        OnlineService.auth(c, true, n) { r ->
+            if (r.ok) {
+                Prefs.setOnlineLoggedIn(true)
+                Prefs.setOnlineToken(r.token)
+                Prefs.setOnlineAccount(r.account.ifBlank { n })
+                Prefs.setLoggedIn(true)
+                val nick = Prefs.displayNick().ifBlank { Prefs.nickname() }.ifBlank { n }
+                OnlineService.syncProfile(c, nick) { _ -> onDone(true) }
+            } else {
+                PendingUpload.mark(c, n)
+                onDone(false)
+            }
+        }
+    }
+
     /** 掉线重连恢复时调用：补传本地账号、补传未同步的编号修改。 */
     fun flushPendingAny(c: android.content.Context) {
-        val n = PendingUpload.take(c)
-        if (n != null) OnlineService.auth(c, true, n) { }
+        syncLocalAccount(c) { }
         val no = PendingSync.takeRename(c)
         if (no != null) {
             OnlineService.rename(c, no) { r ->
-                if (r.ok) PendingSync.clearRename(c)
+                if (r.ok) PendingSync.clearRename(c) else PendingSync.markRename(c, no)
             }
         }
     }

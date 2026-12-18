@@ -452,6 +452,11 @@ object Prefs {
     fun setFeedCacheAt(v: String) = put("v4_feed_cache_at", v)
 
 
+
+    /** 4.0.4 首页顶部栏目开关（逗号分隔的栏目 id；首页与虚拟固定开启）。 */
+    fun homeTabs(): String = str("v4_home_tabs", "featured,virtual,video,2027")
+    fun setHomeTabs(v: String) = put("v4_home_tabs", v)
+
     /** 4.0 顶部滚动公告（JSON 字符串，空串表示当前没有公告）。 */
     fun announcements(): String = str("v4_announcements", "")
     fun setAnnouncements(v: String) = put("v4_announcements", v)

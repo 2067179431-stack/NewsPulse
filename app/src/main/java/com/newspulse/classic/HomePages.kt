@@ -358,6 +358,48 @@ object HomePages {
         return attach(Ui.scroll(c, root), Refresher { onDone -> NetEnv.detect(c) { paint(); onDone() } })
     }
 
+    // ---------- 首页 · 广播（仅音频流） ----------
+
+    fun audio(h: Host): View {
+        val c = h.ctx()
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+        root.addView(Ui.section(c, "广播频道"))
+        val box = Ui.vertical(c)
+        root.addView(box)
+        val note = Ui.text(c, "", 11.5f, Ui.SUB, false, Gravity.CENTER)
+        fun paint() {
+            box.removeAllViews()
+            val list = LiveSources.all().filter { it.enabled && it.name != "暂未接入" && it.kind == LiveSources.Kind.AUDIO }
+            if (list.isEmpty()) {
+                box.addView(Ui.text(c, "暂时没有可用的广播频道，可在测试模式 · 直播源配置中添加。", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), Ui.dp(c, 20))
+                })
+            }
+            list.forEach { ch ->
+                val canLive = NetEnv.current.canPlay && ch.lanUrl.isNotBlank()
+                box.addView(cardRow(c, "♫", Ui.ACCENT, ch.name, "广播流 · 内网优先",
+                    rightText = if (canLive) "直播中" else "本地演示",
+                    rightColor = if (canLive) Ui.DANGER else Ui.SUB
+                ) { openPlayer(h, ch) })
+            }
+            note.text = if (NetEnv.current.canPlay) "广播流可用 · 点击频道进入音频播放器"
+            else "当前不可播放内网广播，点击频道将播放本地演示音频"
+        }
+        root.addView(note.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 4)) }
+        })
+        root.addView(V4.primaryButton(c, "刷新广播状态", { NetEnv.detect(c) { paint() } }).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 46)
+            ).apply { setMargins(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 4)) }
+        })
+        NetEnv.detect(c) { paint() }
+        paint()
+        return attach(Ui.scroll(c, root), Refresher { onDone -> NetEnv.detect(c) { paint(); onDone() } })
+    }
+
     // ---------- 直播 ----------
 
     fun liveChannels(h: Host): View {

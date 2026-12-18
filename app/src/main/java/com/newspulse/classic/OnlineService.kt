@@ -100,6 +100,15 @@ object OnlineService {
             j.put("account", account)
             j.put("uuid", uuid)
             j.put("app", AppVer.CODE)
+            if (register) {
+                // 4.0.4：本地注册/登录后连上在线服务，一并把本地账号资料上传建档
+                j.put("local_account", Prefs.accName())
+                j.put("nickname", Prefs.displayNick().ifBlank { Prefs.nickname() }.ifBlank { account })
+                j.put("account_no", Prefs.accAccount())
+                j.put("signature", Prefs.signature())
+                j.put("avatar_preset", Prefs.avatarPreset())
+                j.put("password_hash", Prefs.accPassHash())
+            }
             val r = req(b + path, "POST", j.toString())
             val bytes = r.second
             val out = if (r.first == 200 && bytes != null) {

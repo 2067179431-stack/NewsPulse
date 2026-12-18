@@ -68,7 +68,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(line)
-        crumb = mono(c, "测试模式 · v4.0.3", 10.5f, Ui.MUTED).apply {
+        crumb = mono(c, "测试模式 · v4.0.4", 10.5f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -103,7 +103,7 @@ class TestModeActivity : AppCompatActivity() {
             setPadding(Ui.dp(c, 10), 0, 0, 0)
         })
         addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        addView(V4.badge(c, "v4.0.3", Ui.SURFACE2, Ui.ACCENT, 10.5f))
+        addView(V4.badge(c, "v4.0.4", Ui.SURFACE2, Ui.ACCENT, 10.5f))
     }
 
     private fun mono(c: Context, s: String, size: Float, color: Int): TextView =
@@ -128,13 +128,13 @@ class TestModeActivity : AppCompatActivity() {
         "新闻源配置 · 添加/删除", "直播源配置 · 添加/删除",
         "接口预留 / 报错弹窗",
         "发现新版本弹窗", "手动更新（本地资源包）",
-        "远端更新自检", "在线服务与更新流程", "滚动公告预览"
+        "远端更新自检", "在线服务与更新流程", "滚动公告预览", "聚合新闻源总览"
     )
 
     /** 4.0：按四大类收口，保留全部 16 个旧测试项，并增加第 17 项「滚动公告预览」。 */
     private val groups = listOf(
         "连接与网络" to listOf(0, 7, 8),
-        "内容源" to listOf(1, 2, 9, 10),
+        "内容源" to listOf(1, 2, 9, 10, 17),
         "客户端" to listOf(3, 4, 11, 16),
         "旧版测试项目" to listOf(5, 6, 12, 13, 14, 15)
     )
@@ -367,6 +367,44 @@ class TestModeActivity : AppCompatActivity() {
                 }
             }
             1 -> {
+                subMenu(c, body, "列出当前正在提供的新闻源（${NewsSources.FEEDS.size} 个聚合源）") {
+                    setResult(NewsSources.FEEDS.mapIndexed { k, f ->
+                        "${String.format("%02d", k + 1)} [${f.category}] ${f.name} · ${f.url}"
+                    } + listOf(
+                        "合计 : ${NewsSources.FEEDS.size} 个公开 RSS 聚合源",
+                        "另有 : 自定义订阅 ${RssHub.sources().size} 个 · 虚拟源 ${HubSources.sources(c).size} 个"
+                    ))
+                }
+                subMenu(c, body, "逐个检测当前聚合新闻源（并发）") {
+                    val feeds = NewsSources.FEEDS
+                    setResult(listOf("正在并发检测 ${feeds.size} 个新闻源…"))
+                    val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+                    val left = java.util.concurrent.atomic.AtomicInteger(feeds.size)
+                    feeds.forEach { f ->
+                        netClient.newCall(Request.Builder().url(f.url)
+                            .header("User-Agent", NewsSources.UA).build())
+                            .enqueue(object : Callback {
+                                override fun onFailure(call: Call, e: IOException) {
+                                    lines.add("${f.name} : FAIL · ${e.javaClass.simpleName}")
+                                    if (left.decrementAndGet() == 0) main.post {
+                                        val ok = lines.count { it.contains(" : OK") }
+                                        setResult(lines.sorted() + listOf("合计 : ${feeds.size} 个 · 正常 $ok 个 · 失败 ${feeds.size - ok} 个"))
+                                    }
+                                }
+                                override fun onResponse(call: Call, response: Response) {
+                                    response.use { r ->
+                                        val body = r.body?.string().orEmpty().take(500_000)
+                                        val n = Regex("""<(?:item|entry)[\s>]""", RegexOption.IGNORE_CASE).findAll(body).count()
+                                        lines.add("${f.name} : ${if (r.isSuccessful && n > 0) "OK" else "WARN"} · HTTP ${r.code} · $n 条")
+                                    }
+                                    if (left.decrementAndGet() == 0) main.post {
+                                        val ok = lines.count { it.contains(" : OK") }
+                                        setResult(lines.sorted() + listOf("合计 : ${feeds.size} 个 · 正常 $ok 个 · 异常 ${feeds.size - ok} 个"))
+                                    }
+                                }
+                            })
+                    }
+                }
                 subMenu(c, body, "国内新闻源 · 中新网") { probeRss("中新网", NewsSources.DOMESTIC_URL) }
                 subMenu(c, body, "国际新闻源 · CGTN") { probeRss("CGTN", NewsSources.WORLD_URL) }
                 subMenu(c, body, "虚拟源 · 富士站 / 静听年华") { probeHubs(c) }
@@ -608,14 +646,19 @@ class TestModeActivity : AppCompatActivity() {
             }
             // ---------- v22 新增 ----------
             9 -> {
-                subMenu(c, body, "列出新闻源（RSS 订阅）") {
-                    val list = RssHub.sources()
-                    setResult(
-                        if (list.isEmpty()) listOf("暂无订阅源 · 点「添加新闻源」")
-                        else list.mapIndexed { k, s ->
-                            "${String.format("%02d", k + 1)} ${s.name} : ${s.url}"
-                        } + listOf("合计 : ${list.size} 个 · 保存即应用")
-                    )
+                subMenu(c, body, "列出新闻源（聚合 RSS + 自定义订阅）") {
+                    val feeds = NewsSources.FEEDS
+                    val custom = RssHub.sources()
+                    val lines = ArrayList<String>()
+                    lines.add("—— 正在提供 · ${feeds.size} 个公开聚合源 ——")
+                    feeds.forEachIndexed { k, f ->
+                        lines.add("${String.format("%02d", k + 1)} [${f.category}] ${f.name} : ${f.url}")
+                    }
+                    lines.add("—— 自定义订阅 · ${custom.size} 个 ——")
+                    if (custom.isEmpty()) lines.add("暂无自定义订阅 · 点「添加新闻源」")
+                    else custom.forEachIndexed { k, s -> lines.add("${String.format("%02d", k + 1)} ${s.name} : ${s.url}") }
+                    lines.add("合计 : ${feeds.size + custom.size} 个源 · 保存即应用")
+                    setResult(lines)
                 }
                 subMenu(c, body, "添加新闻源") {
                     Dialogs.addSource(c) { name, url ->
@@ -655,16 +698,26 @@ class TestModeActivity : AppCompatActivity() {
                     RssHub.saveSources(emptyList())
                     applyNow(c, "已恢复默认", "当前 : ${RssHub.sources().size} 个")
                 }
-                subMenu(c, body, "抓取一次并统计正文缓存") {
-                    setResult(listOf("正在抓取新闻源…"))
-                    RssHub.refresh(c) { note ->
-                        val arts = RssHub.articleCache()
-                        setResult(listOf(
-                            "结果     : $note",
-                            "缓存条目 : ${arts.size} 条",
-                            "首页正文 : ${BodyCache.size()} 篇（预取缓存）",
-                            "说明     : 首页列表回来即后台预取前 4 条正文"
-                        ))
+                subMenu(c, body, "抓取一次聚合新闻并测试正文抓取") {
+                    setResult(listOf("正在抓取 ${NewsSources.FEEDS.size} 个聚合新闻源…"))
+                    NewsSources.all(force = true) { list, note ->
+                        val first = list.firstOrNull { it.link.isNotBlank() }
+                        if (first == null) {
+                            setResult(listOf("结果 : $note", "没有可测试正文的条目"))
+                        } else {
+                            FullText.fetch(first.link) { body ->
+                                main.post {
+                                    setResult(listOf(
+                                        "结果     : $note",
+                                        "聚合条目 : ${list.size} 条",
+                                        "首页正文 : ${BodyCache.size()} 篇（预取缓存）",
+                                        "正文样本 : ${first.title.take(24)}",
+                                        "正文提取 : ${if (body.paragraphs.isNotEmpty()) "成功 · ${body.paragraphs.size} 段 / ${body.paragraphs.joinToString("").length} 字" else "未抓到（将显示摘要）"}",
+                                        "说明     : 首页列表回来即后台预取前 6 条正文"
+                                    ))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -781,6 +834,31 @@ class TestModeActivity : AppCompatActivity() {
                     setResult(listOf("已触发 8095"))
                 }
                 subMenu(c, body, "退出测试模式（改过配置先自检）") { exitWithCheck() }
+            }
+            17 -> {
+                val feeds = NewsSources.FEEDS
+                val byCat = feeds.groupingBy { it.category }.eachCount().entries.sortedByDescending { it.value }
+                subTitle(c, "当前正在提供的聚合新闻源 · ${feeds.size} 个")
+                val bodyCard = V4.card(c, 14, 12, 6)
+                bodyCard.addView(mono(c, "按分类：" + byCat.joinToString(" · ") { "${it.key} ${it.value}" }, 11.5f, Ui.ACCENT))
+                feeds.forEachIndexed { idx, f ->
+                    val row = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 7), 0, Ui.dp(c, 7)) }
+                    row.addView(Ui.text(c, "${String.format("%02d", idx + 1)}  ${f.name}", 13.5f, Ui.TEXT, true))
+                    row.addView(mono(c, "[${f.category} · ${if (f.region == "world") "国外" else "国内"}] ${f.url}", 10.5f, Ui.MUTED))
+                    bodyCard.addView(row)
+                    if (idx < feeds.lastIndex) bodyCard.addView(Ui.divider(c))
+                }
+                body.addView(bodyCard)
+                val extra = V4.card(c, 14, 12, 6)
+                extra.addView(Ui.text(c, "其他内容源", 14.5f, Ui.TEXT, true))
+                extra.addView(mono(c, "自定义 RSS : ${RssHub.sources().size} 个", 12f, Ui.SUB))
+                extra.addView(mono(c, "视频源     : ${VideoSources.all().size} 个", 12f, Ui.SUB))
+                extra.addView(mono(c, "直播源     : ${LiveSources.all().size} 个（广播 ${LiveSources.all().count { it.kind == LiveSources.Kind.AUDIO }} / 视频 ${LiveSources.all().count { it.kind == LiveSources.Kind.VIDEO }}）", 12f, Ui.SUB))
+                extra.addView(mono(c, "虚拟源     : ${HubSources.sources(c).size} 个", 12f, Ui.SUB))
+                extra.addView(mono(c, "说明 : 视频播放已切换开源 libVLC 内核；正文抓取为 FullText + BodyCache。", 11.5f, Ui.MUTED).apply {
+                    setPadding(0, Ui.dp(c, 8), 0, 0)
+                })
+                body.addView(extra)
             }
             16 -> {
                 subTitle(c, "顶部滚动公告栏（4 条预留文案 · 应用到首页状态行）")

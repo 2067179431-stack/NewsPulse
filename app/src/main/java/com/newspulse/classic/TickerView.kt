@@ -34,6 +34,7 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
         lp.setMargins(Ui.dp(c, 8), 0, 0, 0)
         layoutParams = lp
         background = Ui.rounded(Ui.tickerLabelBg, 0, 6)
+        includeFontPadding = false
     }
 
     private val clip = FrameLayout(c).apply {
@@ -76,10 +77,16 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
     }
 
     private fun makeLine(): TextView = Ui.text(c, "", 13f, Ui.TEXT, true, Gravity.CENTER_VERTICAL).apply {
+        // 用父容器垂直居中 + 去掉字体上下留白，修复文字偏上问题
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER_VERTICAL
         )
+        includeFontPadding = false
+        setLineSpacing(0f, 1f)
+        setPadding(0, 0, 0, 0)
+        gravity = Gravity.CENTER_VERTICAL
         setSingleLine(true)
         setMaxLines(1)
         setEllipsize(TextUtils.TruncateAt.MARQUEE)
@@ -88,9 +95,9 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
         setSelected(true)   // 系统 marquee 平滑滚动，不闪不跳字
     }
 
-    /** 数据回来后灌入；空数据保留「最新」空条，不崩。 */
+    /** 数据回来后灌入；只保留正面好消息，空数据不崩。 */
     fun submit(entries: List<Entry>) {
-        items = entries.map { TickerItem(Breaking.classify(it.title), it.title, it) }
+        items = GoodNews.filter(entries).map { TickerItem(Breaking.classify(it.title), it.title, it) }
         index = 0
         clip.removeAllViews()
         current = makeLine()
@@ -100,7 +107,8 @@ class TickerWidget(private val c: Context, private val onClick: (Entry) -> Unit)
         if (items.isEmpty()) {
             label.text = "最新"
             label.background = Ui.rounded(Ui.tickerLabelBg, 0, 6)
-            current.text = "正在获取实时内容…"
+            current.text = "今天暂时没有好消息，稍后刷新看看"
+            current.setSelected(false)
             return
         }
         paintCurrent()
@@ -215,10 +223,47 @@ object Breaking {
     }
 
     fun demo(): List<String> = listOf(
-        "2026年11月10日外交部发言人主持例行记者会",
-        "商务部就调整出口管制管控名单措施答记者问",
-        "某地发生交通事故，当地已启动应急处置",
-        "某国宣布紧急暂停签证发放 领事部门发布通知",
-        "国家发改委发布下一阶段民生保障工作安排"
+        "多地启动新一轮民生保障提升行动，便民服务陆续上线",
+        "新一代绿色能源项目建成投产，年度发电量创新高",
+        "公益助学计划新增一批助学名额，惠及更多学生",
+        "城市公共交通线路优化升级，新增多条便民接驳线",
+        "本地文化展演季开幕，多项非遗体验活动免费开放"
     )
+}
+
+
+/** 4.0.4：顶部「最新」滚动条的好消息过滤：只展示积极、建设性内容，过滤事故灾难与负面新闻。 */
+object GoodNews {
+    private val negative = listOf(
+        "事故", "车祸", "碰撞", "起火", "火灾", "爆炸", "遇难", "死亡", "遇害", "受伤", "伤亡",
+        "坠机", "坠毁", "沉船", "地震", "洪水", "山火", "台风", "暴雨", "灾害", "灾情", "疫情",
+        "确诊", "病毒", "裁员", "失业", "破产", "倒闭", "亏损", "暴跌", "下跌", "诉讼", "判刑",
+        "被捕", "拘留", "刑拘", "诈骗", "腐败", "受贿", "违纪", "被查", "双开", "落马",
+        "战争", "冲突", "袭击", "空袭", "导弹", "制裁", "断交", "撤侨", "恐怖", "枪击",
+        "刺杀", "遇刺", "病逝", "逝世", "去世", "讣告", "丑闻", "争议", "抗议", "骚乱",
+        "暴乱", "犯罪", "嫌犯", "警方通报", "立案", "问责", "警告", "危机", "失联", "失踪",
+        "坠楼", "跳楼", "中毒", "塌方", "矿难", "泄漏", "污染", "车祸", "翻车", "溺亡",
+        "强震", "海啸", "核泄漏", "紧急暂停", "紧急状态", "戒严", "政变", "开战", "宣战"
+    )
+    private val positive = listOf(
+        "发布", "启动", "建成", "通车", "开幕", "举办", "举行", "获奖", "荣获", "夺冠", "胜利",
+        "突破", "创新", "成功", "上线", "签约", "合作", "增长", "提升", "改善", "惠民", "保障",
+        "免费", "开放", "恢复", "丰收", "投产", "竣工", "落地", "亮相", "首发", "首飞",
+        "发射", "入选", "表彰", "捐赠", "捐献", "志愿", "帮扶", "救助", "暖心", "温暖", "团聚",
+        "团圆", "回归", "好消息", "便利", "提速", "降费", "减税", "补贴", "就业", "助学",
+        "教育", "养老", "托育", "绿色", "环保", "修复", "保护", "规划", "登顶", "晋级",
+        "纪录", "试点", "开通", "扩建", "新建", "增产", "增收", "致富", "振兴", "旅游",
+        "文化", "非遗", "演出", "展览", "科普", "公益", "慈善", "便民", "新增", "优化",
+        "升级", "投产", "惠民", "惠及", "亮相", "开幕", "圆满", "签署", "达成", "投运",
+        "点亮", "义诊", "送温暖", "奖学金", "减免", "延时", "新建", "畅通", "焕新"
+    )
+
+    fun isGood(title: String): Boolean {
+        val t = title.trim()
+        if (t.isEmpty()) return false
+        if (negative.any { t.contains(it) }) return false
+        return positive.any { t.contains(it) }
+    }
+
+    fun filter(entries: List<Entry>): List<Entry> = entries.filter { isGood(it.title) }
 }

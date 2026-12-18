@@ -62,18 +62,7 @@ class ModeSwitchActivity : AppCompatActivity() {
         val c = this as Context
         val root = Ui.vertical(c).apply { setBackgroundColor(Ui.pageBg) }
 
-        // 顶栏：返回 + 居中标题 + 等宽占位
-        val bar = Ui.horizontal(c).apply {
-            setBackgroundColor(Ui.topBarBg)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-        }
-        bar.addView(Ui.navBack(c))
-        bar.addView(Ui.text(c, "版本切换", 16f, Ui.WHITE, true, Gravity.CENTER).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        bar.addView(Ui.navSpacer(c))
-        root.addView(bar)
+        root.addView(V4.topBar(c, "版本切换", { finish() }))
 
         val body = Ui.vertical(c).apply {
             setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), Ui.dp(c, 24))
@@ -281,9 +270,9 @@ class ModeSwitchActivity : AppCompatActivity() {
             contentDescription = read
             setOnClickListener { v -> Motion.pop(v); onClick() }
         }
-        val fill = if (selected) Ui.chip else Ui.surface
-        val stroke = if (selected) Ui.ACCENT else Ui.DIVIDER
-        row.background = Ui.rounded(fill, stroke, 12, Ui.dp(c, if (selected) 2 else 1))
+        val fill = if (selected) Ui.SURFACE2 else Ui.surface
+        val stroke = if (selected) Ui.ACCENT else Ui.STROKE
+        row.background = Ui.shape(c, fill, stroke, 14, if (selected) 2 else 1)
 
         val head = Ui.horizontal(c).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(Ui.text(c, title, 17f, Ui.TEXT, true).apply {

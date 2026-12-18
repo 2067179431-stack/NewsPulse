@@ -1,5 +1,6 @@
 package com.newspulse.classic
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
@@ -9,10 +10,13 @@ import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.util.TypedValue
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.animation.LinearInterpolator
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -37,7 +41,7 @@ class StatusStripView(c: Context) : LinearLayout(c) {
     private val announceDot: View
     private val announceBadge: TextView
     private val announceLine: View
-    private val marquee: MarqueeTextView
+    private val marquee: SmoothMarquee
     private val internalStatus: TextView
     private val serviceStatus: TextView
     private val bars: Signal3View
@@ -97,16 +101,8 @@ class StatusStripView(c: Context) : LinearLayout(c) {
                 marginEnd = Ui.dp(c, 6)
             }
         }
-        marquee = MarqueeTextView(c).apply {
+        marquee = SmoothMarquee(c, 11f * scale).apply {
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-            gravity = Gravity.CENTER_VERTICAL
-            includeFontPadding = false
-            textSize = 11f * scale
-            setSingleLine(true)
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.MARQUEE
-            marqueeRepeatLimit = -1
-            isSelected = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         announcePill.addView(announceDot)
@@ -121,7 +117,7 @@ class StatusStripView(c: Context) : LinearLayout(c) {
         addView(internalStatus)
         addView(serviceStatus)
 
-        bars = Signal3View(c, 2f * scale).apply {
+        bars = Signal3View(c, Ui.dp(c, 2) * scale).apply {
             layoutParams = LayoutParams(Ui.dp(c, 24), Ui.dp(c, 18)).apply {
                 marginStart = Ui.dp(c, 2)
             }
@@ -174,7 +170,7 @@ class StatusStripView(c: Context) : LinearLayout(c) {
         if (items.isEmpty()) {
             announcePill.visibility = View.GONE
             announcePill.contentDescription = null
-            marquee.text = ""
+            marquee.clearContent()
         } else {
             val primary = Announcements.primary(items.first().kind)
             val secondary = Announcements.secondary(items.first().kind)
@@ -196,8 +192,7 @@ class StatusStripView(c: Context) : LinearLayout(c) {
                 }
                 sb.append(Announcements.colored(item))
             }
-            marquee.setText(sb)
-            marquee.isSelected = true
+            marquee.setContent(sb)
             announcePill.contentDescription = "公告：" + items.joinToString("；") { it.text }
             // 让次要色也参与（供调试/主题切换时一眼可见）
             announceBadge.tag = secondary
@@ -241,12 +236,119 @@ class StatusStripView(c: Context) : LinearLayout(c) {
     }
 }
 
-/** 单行跑马灯：常驻焦点/选中，保证在状态行里也能滚动。 */
-private class MarqueeTextView(c: Context) : TextView(c) {
-    override fun isFocused(): Boolean = true
-    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        super.onWindowFocusChanged(hasWindowFocus)
-        isSelected = true
+/**
+ * 4.0.4 平滑循环跑马灯：自绘双副本 + 线性 ValueAnimator 匀速滚动，
+ * 一份滚出后第二份无缝接上并回到起点，全程循环、不依赖系统 TextView 焦点 marquee。
+ */
+private class SmoothMarquee(c: Context, private val textSizeSp: Float) : FrameLayout(c) {
+
+    private val row = LinearLayout(c).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
+    }
+    private val first: TextView = makeCopy()
+    private val gap: View = View(c).apply {
+        layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT)
+    }
+    private val second: TextView = makeCopy()
+    private var content: CharSequence? = null
+    private var anim: ValueAnimator? = null
+
+    init {
+        clipChildren = true
+        clipToPadding = true
+        setPadding(0, 0, 0, 0)
+        row.addView(first)
+        row.addView(gap)
+        row.addView(second)
+        addView(row)
+        addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
+            if (r - l != or_ - ol) post { restart() }
+        }
+    }
+
+    private fun makeCopy(): TextView = TextView(context).apply {
+        includeFontPadding = false
+        setLineSpacing(0f, 1f)
+        setPadding(0, 0, 0, 0)
+        gravity = Gravity.CENTER_VERTICAL
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+        setSingleLine(true)
+        isSingleLine = true
+        ellipsize = null
+        layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
+    }
+
+    fun setContent(text: CharSequence) {
+        // 同一份文案刷新时不要重启动画，避免 8 秒一次的刷新把滚动拉回起点
+        if (content != null && content.toString() == text.toString() && first.text.toString() == text.toString()) {
+            return
+        }
+        content = text
+        first.text = text
+        second.text = text
+        row.translationX = 0f
+        post { restart() }
+    }
+
+    fun clearContent() {
+        stop()
+        content = null
+        first.text = ""
+        second.text = ""
+        row.translationX = 0f
+    }
+
+    private fun stop() {
+        anim?.cancel()
+        anim = null
+    }
+
+    private fun restart() {
+        stop()
+        val text = content ?: return
+        row.translationX = 0f
+        if (!isAttachedToWindow || width <= 0) return
+        val available = width
+        if (available <= 0) return
+        // 先按自然宽度测量一份文本
+        val unspec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        first.measure(unspec, unspec)
+        val textW = first.measuredWidth.toFloat()
+        if (textW <= 0f) return
+        if (!Ui.Anim.enabled || textW <= available - Ui.dp(context, 4)) {
+            // 短文案不滚动，完整静态显示
+            val lp = gap.layoutParams as LinearLayout.LayoutParams
+            lp.width = 0
+            gap.layoutParams = lp
+            second.visibility = View.GONE
+            return
+        }
+        second.visibility = View.VISIBLE
+        val gapPx = Ui.dp(context, 56)
+        (gap.layoutParams as LinearLayout.LayoutParams).width = gapPx
+        val distance = textW + gapPx
+        val speedPxPerSec = Ui.dp(context, 48).toFloat().coerceAtLeast(24f)
+        val duration = (distance / speedPxPerSec * 1000f).toLong().coerceAtLeast(1200L)
+        anim = ValueAnimator.ofFloat(0f, -distance).apply {
+            this.duration = duration
+            interpolator = LinearInterpolator()
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            addUpdateListener { a -> row.translationX = a.animatedValue as Float }
+            start()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { restart() }
+    }
+
+    override fun onDetachedFromWindow() {
+        stop()
+        super.onDetachedFromWindow()
     }
 }
 
@@ -279,7 +381,10 @@ private class Signal3View(c: Context, private val weight: Float) : View(c) {
         if (lit == 0) {
             p.color = Ui.DANGER
             p.strokeWidth = weight
-            cv.drawLine(w * 0.06f, base - h * 0.10f, w * 0.94f, h * 0.16f, p)
+            p.strokeCap = Paint.Cap.ROUND
+            // 从右上到左下划满整个图标，不再只划半截
+            cv.drawLine(w * 0.94f, h * 0.06f, w * 0.06f, h * 0.94f, p)
+            p.strokeCap = Paint.Cap.BUTT
         }
     }
 }
