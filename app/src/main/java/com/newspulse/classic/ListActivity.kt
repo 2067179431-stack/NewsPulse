@@ -121,7 +121,10 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         }
         val filterHolder = LinearLayout(this)
         val catHolder = LinearLayout(this)
-        val listBox = LinearLayout(this).apply { setPadding(0, Ui.dp(this@ListActivity, 4), 0, 0) }
+        // 4.0.8：这里原来没设 orientation，36 条新闻横着排成一行，屏幕上只剩第一条
+        val listBox = Ui.vertical(this).apply {
+            setPadding(0, Ui.dp(this@ListActivity, 4), 0, 0)
+        }
         val moreHolder = LinearLayout(this).apply { setPadding(0, Ui.dp(this@ListActivity, 8), 0, Ui.dp(this@ListActivity, 18)) }
         val statusLine = Ui.text(this, noteText, 11f, Ui.MUTED, false, Gravity.CENTER).apply {
             setPadding(0, Ui.dp(this@ListActivity, 10), 0, 0)

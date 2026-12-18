@@ -22,6 +22,11 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
@@ -58,6 +63,10 @@ class PlayerActivity : AppCompatActivity() {
     private var vlcPlayer: VlcMediaPlayer? = null
     private var vlcMedia: Media? = null
     private var usingVlc = false
+    /** 4.0.8：视频主内核。纯 Java，HLS 与全屏都由它兜住，不会像 libVLC 那样把进程带走。 */
+    private var exo: ExoPlayer? = null
+    /** 点播（非直播）才有进度条；mp4 往期节目属于这一类。 */
+    private var vodMode = false
     /** 4.0.7：系统内核失败次数，用来决定是否切 VLC。 */
     private var sysFail = 0
     private var onAirBadge: TextView? = null
@@ -724,7 +733,7 @@ class PlayerActivity : AppCompatActivity() {
             contentDescription = "视频播放进度"
         }
         seekBar = sb
-        if (isDemo) {
+        if (isDemo || vodMode) {
             sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, p: Int, fromUser: Boolean) { }
                 override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) { seeking = true }
@@ -892,7 +901,9 @@ class PlayerActivity : AppCompatActivity() {
         speedBtn?.text = "倍速 " + speedLabel()
         speedBtn?.contentDescription = "倍速播放，当前" + speedLabel()
         try {
-            if (usingVlc) {
+            if (exo != null) {
+                exo?.setPlaybackSpeed(sp)
+            } else if (usingVlc) {
                 vlcPlayer?.setRate(sp)
             } else {
                 val mp = player
@@ -1056,6 +1067,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun seekToProgress(progress: Int) {
+        val p = exo
+        if (p != null) {
+            val dur = try { p.duration } catch (_: Exception) { -1L }
+            if (dur > 0) {
+                try { p.seekTo(progress.toLong() * dur / 1000L) } catch (_: Exception) { }
+            }
+            return
+        }
         if (usingVlc) {
             val vp = vlcPlayer ?: return
             val dur = try { vp.length } catch (_: Exception) { -1L }
@@ -1073,6 +1092,19 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun tickProgress() {
         if (!prepared || seeking) return
+        val p = exo
+        if (p != null) {
+            val dur = try { p.duration } catch (_: Exception) { -1L }
+            val pos = try { p.currentPosition } catch (_: Exception) { 0L }
+            if (vodMode && dur > 0) {
+                seekBar?.let { it.progress = (pos * 1000 / dur).toInt().coerceIn(0, 1000) }
+                timeNow?.text = formatTime(pos.toInt())
+                timeTotal?.text = " / " + formatTime(dur.toInt())
+            } else if (!audio) {
+                timeNow?.text = if (playing) "● 直播中" else "已暂停"
+            }
+            return
+        }
         if (usingVlc) {
             val vp = vlcPlayer ?: return
             val dur = try { vp.length.toInt() } catch (_: Exception) { -1 }
@@ -1752,6 +1784,18 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun togglePlay() {
+        val p = exo
+        if (p != null) {
+            if (!prepared) {
+                setStatus(if (audio) "还在连接音频，稍等一下" else "还在准备画面，稍等一下", false)
+                return
+            }
+            if (p.isPlaying) p.pause() else p.play()
+            playing = p.isPlaying
+            updatePlayUi()
+            if (playing) Motion.resumeAll(playAnims) else Motion.pauseAll(playAnims)
+            return
+        }
         if (usingVlc) {
             val vp = vlcPlayer ?: run {
                 setStatus("VLC 还在加载视频，稍等一下", false)
@@ -1808,15 +1852,13 @@ class PlayerActivity : AppCompatActivity() {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                 // v3.8.12：buffer 尺寸必须等于 View 尺寸，否则 MediaPlayer 的
                 // SCALE_TO_FIT 按旧 buffer 居中，画面就会偏、左右黑边不均。
-                syncBufferSize(st, w, h)
+                // 4.0.8：buffer 尺寸交给 ExoPlayer 自己设，手改会和它打架
                 surface = Surface(st)
                 surfaceReady = true
                 applyAspect(w)
                 prepareVideoPlayer()
             }
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                // 转屏 / 进全屏 / 退全屏 / 容器高度变化，buffer 都要跟上
-                syncBufferSize(st, w, h)
                 applyAspect(w)
             }
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
@@ -1890,14 +1932,138 @@ class PlayerActivity : AppCompatActivity() {
      */
     private fun prepareVideoPlayer() {
         if (audio || url.isBlank()) return
-        if (isNetworkSource()) {
-            if (prepareVideoPlayerSystem()) return
-            if (startVlcVideo()) return
-            showHint("系统内核和 VLC 都没能启动，请点右上角用其他应用打开。")
-            return
+        // 4.0.8：视频统一走 ExoPlayer；它起不来才退回系统 MediaPlayer。
+        // libVLC 不再自动参与视频播放，避免原生库在个别流上直接把页面带走。
+        if (startExoVideo()) return
+        if (prepareVideoPlayerSystem()) return
+        playerError("7001", "播放器没能启动",
+            "ExoPlayer 与系统内核都没有成功初始化。可换一个网络或点「用其他应用打开」。")
+    }
+
+    /** ExoPlayer 视频内核：HLS / MP4 / 本地文件 / 直播流统一入口。 */
+    private fun startExoVideo(): Boolean {
+        val tv = texture ?: return false
+        return try {
+            releasePlayer()
+            val p = ExoPlayer.Builder(this).build()
+            exo = p
+            usingVlc = false
+            vodMode = !isDemo && !url.contains(".m3u8", true) && !url.startsWith("rtsp")
+            prepared = false
+            playing = false
+            videoRendered = false
+            videoW = 0
+            videoH = 0
+            p.videoComponent?.setVideoTextureView(tv)
+            p.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    when (state) {
+                        Player.STATE_BUFFERING -> showBuffering(true)
+                        Player.STATE_READY -> {
+                            showBuffering(false)
+                            prepared = true
+                            playing = p.isPlaying
+                            vodMode = !p.isCurrentMediaItemLive
+                            seekBar?.isEnabled = vodMode
+                            val d = p.duration
+                            if (d > 0) timeTotal?.text = " / " + formatTime(d.toInt())
+                            updatePlayUi()
+                            startProgressTicker()
+                            startPlayMotion()
+                            bindAudioFocus()
+                            setStatus(if (isDemo) "本地演示 · 正在播放" else "视频流 · 正在播放", true)
+                            if (!videoRendered) scheduleRenderWatchdog()
+                        }
+                        Player.STATE_ENDED -> finishPlayback()
+                        else -> { }
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    playing = isPlaying
+                    if (prepared) updatePlayUi()
+                }
+
+                override fun onVideoSizeChanged(size: VideoSize) {
+                    if (size.width <= 0 || size.height <= 0) return
+                    videoW = size.width
+                    videoH = size.height
+                    videoRendered = true
+                    cancelRenderWatchdog()
+                    hideHint()
+                    applyAspect(texture?.width ?: 0)
+                    Prefs.putRaw("np_playing", "")
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    cancelRenderWatchdog()
+                    Motion.killAll(bufAnims)
+                    showBuffering(false)
+                    prepared = false
+                    playing = false
+                    updatePlayUi()
+                    DebugLog.e("PLAY", "ExoPlayer 错误 type=" + error.errorCode + " url=" + url, error)
+                    val reason = when (error.errorCode) {
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                            "网络连接失败或超时，直播/视频地址在当前网络不可达。"
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                            "服务器返回了错误状态，地址可能已失效。"
+                        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                            "这个视频的封装或编码本机解不了。"
+                        PlaybackException.ERROR_CODE_DECODING_FAILED,
+                        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
+                            "解码器处理不了这个视频（可能是 4K / H.265）。"
+                        else -> "播放器返回错误：" + (error.message ?: "未知原因")
+                    }
+                    playerError("7002", "播放失败", reason)
+                }
+            })
+            val uri = if (isDemo || url.startsWith("file://")) {
+                Uri.fromFile(java.io.File(dataSource()))
+            } else Uri.parse(url)
+            p.setMediaItem(MediaItem.fromUri(uri))
+            Prefs.putRaw("np_playing", "exo|" + url)
+            setStatus(if (isDemo) "正在加载本地演示…" else "正在连接视频流…", false)
+            p.prepare()
+            p.playWhenReady = true
+            true
+        } catch (t: Throwable) {
+            DebugLog.e("PLAY", "ExoPlayer 启动失败 url=" + url, t)
+            runCatching { exo?.release() }
+            exo = null
+            false
         }
-        if (startVlcVideo()) return
-        prepareVideoPlayerSystem()
+    }
+
+    private fun releaseExo() {
+        try { exo?.stop() } catch (_: Exception) { }
+        try { exo?.release() } catch (_: Exception) { }
+        exo = null
+    }
+
+    /** 播放失败：自己的白色卡片，给错误码、原因和可执行动作，不用系统黑框。 */
+    private fun playerError(code: String, title: String, reason: String) {
+        if (isFinishing || isDestroyed) return
+        val codeLine = "错误码 $code"
+        setStatus(title + " · " + codeLine, false)
+        WhiteCard.show(
+            this, title,
+            listOf(reason, "地址：" + (if (url.length > 64) url.take(64) + "…" else url)),
+            codeLine,
+            listOf(
+                "重试" to {
+                    retryCount = 0
+                    sysFail = 0
+                    prepareVideoPlayer()
+                },
+                "返回主菜单" to {
+                    finish()
+                },
+                "用其他应用打开" to { openExternal() }
+            )
+        )
     }
 
     private fun isNetworkSource(): Boolean {
@@ -2249,6 +2415,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun finishPlayback() {
         playing = false
+        val p = exo
+        if (p != null) {
+            if (isDemo) { try { p.seekTo(0) } catch (_: Exception) { } }
+            try { p.pause() } catch (_: Exception) { }
+            updatePlayUi()
+            setStatus(if (isDemo) "播放完成 · 可再次播放" else "播放结束", true)
+            Motion.pauseAll(playAnims)
+            return
+        }
         if (usingVlc) {
             if (isDemo) { try { vlcPlayer?.time = 0L } catch (_: Exception) { } }
         } else {
@@ -2278,6 +2453,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun releasePlayer() {
         cancelRenderWatchdog()
         stopProgressTicker()
+        releaseExo()
         releaseVlcPlayback()
         try { player?.reset() } catch (_: Exception) { }
         try { player?.release() } catch (_: Exception) { }
@@ -2296,10 +2472,13 @@ class PlayerActivity : AppCompatActivity() {
         AudioFocus.request(this,
             setVolume = { v ->
                 try { player?.setVolume(v, v) } catch (_: Exception) { }
+                try { exo?.volume = v } catch (_: Exception) { }
                 try { vlcPlayer?.setVolume((v * 100).toInt().coerceIn(0, 100)) } catch (_: Exception) { }
             },
             pause = {
-                if (usingVlc) {
+                if (exo != null) {
+                    try { if (playing) exo?.pause() } catch (_: Exception) { }
+                } else if (usingVlc) {
                     try { if (playing) vlcPlayer?.pause() } catch (_: Exception) { }
                 } else {
                     try { player?.pause() } catch (_: Exception) { }
@@ -2308,7 +2487,9 @@ class PlayerActivity : AppCompatActivity() {
             },
             resume = {
                 if (prepared) {
-                    if (usingVlc) {
+                    if (exo != null) {
+                        try { exo?.play() } catch (_: Exception) { }
+                    } else if (usingVlc) {
                         try { vlcPlayer?.play() } catch (_: Exception) { }
                     } else {
                         try { player?.start() } catch (_: Exception) { }
@@ -2328,22 +2509,25 @@ class PlayerActivity : AppCompatActivity() {
             " · 当前策略：" + AudioFocus.modeLabel())
     }
 
-    /** 4.0.7：手动换内核，方便确认某个流到底是内核问题还是源问题。 */
+    /** 4.0.8：系统内核与 ExoPlayer 之间手动切换，方便确认问题在源还是在解码。 */
     private fun switchEngine() {
         if (audio) return
         cancelRenderWatchdog()
         retryCount = 0
         sysFail = 0
-        if (usingVlc) {
-            releaseVlcPlayback()
-            usingVlc = false
+        if (exo != null) {
+            releaseExo()
             showHint("已切到系统内核，正在重新打开…")
-            main.postDelayed({ if (!isFinishing) prepareVideoPlayerSystem() }, 200L)
+            main.postDelayed({ if (!isFinishing) {
+                if (!prepareVideoPlayerSystem()) playerError("7003", "系统内核打不开", "可切回 ExoPlayer 或点「用其他应用打开」。")
+            } }, 200L)
         } else {
             runCatching { player?.release() }
             player = null
-            showHint("已切到 VLC 内核，正在重新打开…")
-            main.postDelayed({ if (!isFinishing) startVlcVideo() }, 200L)
+            showHint("已切到 ExoPlayer，正在重新打开…")
+            main.postDelayed({ if (!isFinishing) {
+                if (!startExoVideo()) playerError("7004", "ExoPlayer 没能启动", "可切回系统内核或点「用其他应用打开」。")
+            } }, 200L)
         }
     }
 
@@ -2390,8 +2574,8 @@ class PlayerActivity : AppCompatActivity() {
             MoreSheet.Group("播放与网络", listOf(
                 MoreSheet.Item("重新检测", "重新检测网络、频道状态与解码") { retryDecode() },
                 MoreSheet.Item(
-                    "换解码内核（当前：" + (if (usingVlc) "VLC" else "系统") + "）",
-                    "系统内核起不来就切 VLC，VLC 闪退过会自动避开该源"
+                    "换解码内核（当前：" + (if (exo != null) "ExoPlayer" else if (usingVlc) "VLC" else "系统") + "）",
+                    "ExoPlayer 与系统内核之间切换，用来判断是源的问题还是解码的问题"
                 ) { switchEngine() },
                 MoreSheet.Item("节目单（EPG）", "查看当前节目与接下来要播的") { showEpgSheet() },
                 MoreSheet.Item("后台播放", "按 Home 或锁屏后是否继续收听") { showBackgroundDialog() },
@@ -2551,7 +2735,9 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             try {
                 if (playing) {
-                    if (usingVlc) vlcPlayer?.pause() else player?.pause()
+                    if (exo != null) exo?.pause()
+                    else if (usingVlc) vlcPlayer?.pause()
+                    else player?.pause()
                     playing = false
                 }
             } catch (_: Exception) { }
@@ -2563,16 +2749,14 @@ class PlayerActivity : AppCompatActivity() {
         super.onResume()
         if (buffering) Motion.resumeAll(bufAnims)
         else if (playing) Motion.resumeAll(playAnims)
-        if (Prefs.audioKeepAlive() && prepared && !playing) {
+        if (audio && Prefs.audioKeepAlive() && prepared && !playing) {
             try {
                 if (usingVlc) vlcPlayer?.play() else player?.start()
                 playing = true
             } catch (_: Exception) { }
         }
-        // 页面回到前台重新校准一次 VLC 画面比例与全屏状态
-        if (usingVlc) {
-            main.postDelayed({ applyAspect(texture?.width ?: 0); refitVideo() }, 120L)
-        }
+        // 回到前台重新算一次画面比例，全屏进出后也走这里
+        main.postDelayed({ applyAspect(texture?.width ?: 0); refitVideo() }, 120L)
     }
 
     override fun onDestroy() {
@@ -2589,7 +2773,7 @@ class PlayerActivity : AppCompatActivity() {
         AudioFocus.release(this)
         if (PlaybackBus.onRemoteStop === remoteStopCb) PlaybackBus.onRemoteStop = null
 
-        val keep = Prefs.audioKeepAlive() && playing && !usingVlc
+        val keep = audio && Prefs.audioKeepAlive() && playing
         if (keep) {
             // v3.8.8：后台继续收听成立的关键 —— 页面销毁不 release 播放器，
             // MediaPlayer 由 PlaybackBus 单例强引用继续存活，Service 才能通过通知按钮控制它。

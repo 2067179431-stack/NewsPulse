@@ -308,31 +308,22 @@ object HomePages {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 16), Ui.dp(c, 6))
         }
-        head.addView(Ui.text(c, tab.label, 24f, Ui.TEXT, true))
+        val titleRow = Ui.horizontal(c)
+        titleRow.addView(Ui.text(c, tab.label, 24f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        titleRow.addView(Ui.text(c, "查看全部 ›", 12.5f, Ui.BRAND_TEXT, true).apply {
+            setPadding(Ui.dp(c, 10), Ui.dp(c, 6), 0, Ui.dp(c, 6))
+            isClickable = true; isFocusable = true
+            contentDescription = "查看全部 " + tab.label
+            setOnClickListener {
+                h.openList("cat:" + (tab.cat ?: tab.label), tab.label)
+            }
+        })
+        head.addView(titleRow)
         val count = Ui.text(c, tab.desc, 11.5f, Ui.SUB)
         head.addView(count)
         root.addView(head)
-
-        // 分类之间不必退回首页再点：这一条横向胶囊就能换栏
-        val switchable = HomeTabs.enabled().mapNotNull { HomeTabs.item(it) }
-            .filter { it.cat != null || it.id == "featured" }
-        if (switchable.size > 1) {
-            val row = Ui.horizontal(c).apply {
-                setPadding(Ui.dp(c, 12), Ui.dp(c, 2), Ui.dp(c, 12), Ui.dp(c, 4))
-            }
-            switchable.forEach { item ->
-                row.addView(V4.chip(c, item.label, item.id == tab.id) { h.switchTab(item.id) }.apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { setMargins(0, 0, Ui.dp(c, 8), 0) }
-                })
-            }
-            root.addView(android.widget.HorizontalScrollView(c).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            })
-        }
 
         val listBox = Ui.vertical(c)
         listBox.addView(loading(c))
