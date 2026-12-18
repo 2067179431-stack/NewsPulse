@@ -54,7 +54,7 @@ class TestModeActivity : AppCompatActivity() {
         enteredFingerprint = Prefs.configFingerprint()
         val c = this as Context
         val root = Ui.vertical(c).apply {
-            setBackgroundColor(Ui.BLACK)
+            setBackgroundColor(Ui.pageBg)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -62,13 +62,13 @@ class TestModeActivity : AppCompatActivity() {
         }
         root.addView(header(c))
         val line = View(c).apply {
-            setBackgroundColor(Ui.GREEN)
+            setBackgroundColor(Ui.STROKE)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
             )
         }
         root.addView(line)
-        crumb = mono(c, "ROOT / TEST MODE", 10f, Ui.GREEN).apply {
+        crumb = mono(c, "测试模式 · v4.0.3", 10.5f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -83,7 +83,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(stage)
-        root.addView(mono(c, "RETURN = 返回 / 退出（改过配置先自检）    ·    独立于主界面", 10f, Ui.GREEN).apply {
+        root.addView(mono(c, "返回键 = 返回 / 退出（改过配置会先重跑自检）", 10f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -96,21 +96,14 @@ class TestModeActivity : AppCompatActivity() {
     }
 
     private fun header(c: Context): LinearLayout = Ui.horizontal(c).apply {
-        setPadding(Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 12))
-        val back = mono(c, "<", 20f, Ui.WHITE).apply {
-            setOnClickListener { goBack() }
-            setPadding(0, 0, Ui.dp(c, 16), 0)
-        }
-        addView(back)
-        addView(mono(c, "TEST MODE / v2.5", 14f, Ui.WHITE).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            gravity = Gravity.CENTER
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 6))
+        addView(V4.backChip(c) { goBack() })
+        addView(Ui.text(c, "测试模式", 17f, Ui.TEXT, true).apply {
+            setPadding(Ui.dp(c, 10), 0, 0, 0)
         })
-        val dot = View(c).apply {
-            background = Ui.rounded(Ui.GREEN, 0, 6)
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 10), Ui.dp(c, 10))
-        }
-        addView(dot)
+        addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        addView(V4.badge(c, "v4.0.3", Ui.SURFACE2, Ui.ACCENT, 10.5f))
     }
 
     private fun mono(c: Context, s: String, size: Float, color: Int): TextView =
@@ -122,7 +115,7 @@ class TestModeActivity : AppCompatActivity() {
     }
 
     private fun scroll(c: Context, body: LinearLayout): ScrollView = Ui.scroll(c, body).apply {
-        setBackgroundColor(Ui.BLACK)
+        setBackgroundColor(Ui.pageBg)
     }
 
     // ---------- 一级菜单 ----------
@@ -138,82 +131,57 @@ class TestModeActivity : AppCompatActivity() {
         "远端更新自检", "在线服务与更新流程"
     )
 
-    /** v3.0：不再把 12 项平铺在一屏，按 5 个大类收口；类内仍是原来的明细。 */
+    /** 4.0：按四大类收口，保留全部 16 个旧测试项。 */
     private val groups = listOf(
-        "网络与链路" to listOf(0, 7, 8),
+        "连接与网络" to listOf(0, 7, 8),
         "内容源" to listOf(1, 2, 9, 10),
-        "账号与安全" to listOf(4),
-        "界面与提示" to listOf(3, 11),
-        "自检与关于" to listOf(5, 6),
-        "更新与资源包" to listOf(12, 13, 14, 15)
+        "客户端" to listOf(3, 4, 11),
+        "旧版测试项目" to listOf(5, 6, 12, 13, 14, 15)
     )
 
     private fun showMenu() {
         level = 0; which = -1; detailIdx = -1
-        crumb.text = "ROOT / TEST MODE · ${groups.size} 个类"
+        crumb.text = "测试模式 · ${groups.size} 个分类 · 共 ${items.size} 项"
         val c = this as Context
-        val body = Ui.vertical(c)
+        val body = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 20)) }
+        val subs = listOf(
+            "网络连通、内网链路与页面预览",
+            "新闻源、视频源、直播源配置与接口预留",
+            "字幕条、账号双重认证与报错弹窗",
+            "自检、关于、版本更新与资源包流程"
+        )
         groups.forEachIndexed { i, (name, members) ->
-            val row = Ui.horizontal(c).apply {
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 64)
-                )
-                layoutParams = lp
-                setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 14), 0)
-            }
-            row.addView(mono(c, String.format("%02d", i + 1), 13f, Ui.GREEN).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    Ui.dp(c, 40), LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            })
-            row.addView(mono(c, "$name（${members.size} 项）", 15f, Ui.WHITE).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(mono(c, ">", 14f, 0xFF6B7280.toInt()))
-            row.setOnClickListener { showGroup(i) }
-            body.addView(row)
-            body.addView(View(c).apply {
-                setBackgroundColor(0xFF222222.toInt())
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
-                )
-            })
+            val card = V4.card(c, 3)
+            card.addView(V4.row(
+                c, name, "${members.size} 项 · " + (subs.getOrNull(i) ?: ""),
+                symbol = String.format("%02d", i + 1), symbolColor = Ui.ACCENT,
+                rightText = "›", onClick = { showGroup(i) }
+            ))
+            body.addView(card)
         }
+        body.addView(Ui.text(c, "测试模式独立于主界面；改动任何配置后退出会重新执行启动自检。",
+            11.5f, Ui.MUTED).apply {
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 8), Ui.dp(c, 18), 0)
+        })
         put(scroll(c, body))
     }
 
     /** 二级：列出该大类下的原明细，点进去才是原来的测试按钮页。 */
     private fun showGroup(i: Int) {
         level = 1; which = i; detailIdx = -1
-        crumb.text = "ROOT / ${groups[i].first}"
+        crumb.text = "测试模式 / ${groups[i].first}"
         val c = this as Context
-        val body = Ui.vertical(c)
-        groups[i].second.forEach { idx ->
-            val row = Ui.horizontal(c).apply {
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 58)
-                )
-                layoutParams = lp
-                setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 14), 0)
-            }
-            row.addView(mono(c, String.format("%02d", idx + 1), 13f, Ui.GREEN).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    Ui.dp(c, 40), LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            })
-            row.addView(mono(c, items[idx], 15f, Ui.WHITE).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(mono(c, ">", 14f, 0xFF6B7280.toInt()))
-            row.setOnClickListener { showDetail(idx) }
-            body.addView(row)
-            body.addView(View(c).apply {
-                setBackgroundColor(0xFF222222.toInt())
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
-                )
-            })
+        val body = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 20)) }
+        val card = V4.card(c, 3)
+        groups[i].second.forEachIndexed { pos, idx ->
+            card.addView(V4.row(
+                c, items[idx], "", symbol = String.format("%02d", idx + 1),
+                symbolColor = Ui.ACCENT, rightText = "›",
+                onClick = { showDetail(idx) }
+            ))
+            if (pos < groups[i].second.lastIndex) card.addView(Ui.divider(c))
         }
+        body.addView(card)
         put(scroll(c, body))
     }
 

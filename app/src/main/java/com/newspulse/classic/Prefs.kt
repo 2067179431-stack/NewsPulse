@@ -2,6 +2,7 @@ package com.newspulse.classic
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 
 /**
  * 本地存储：只有 SharedPreferences，无数据库。
@@ -12,9 +13,11 @@ object Prefs {
     const val DEFAULT_PASSWORD = "np@2019"
 
     private lateinit var sp: SharedPreferences
+    private lateinit var appCtx: Context
 
     fun init(context: Context) {
-        sp = context.applicationContext
+        appCtx = context.applicationContext
+        sp = appCtx
             .getSharedPreferences("newspulse_classic", Context.MODE_PRIVATE)
     }
 
@@ -27,9 +30,21 @@ object Prefs {
     fun raw(key: String): String = str(key, "")
     fun putRaw(key: String, value: String) = put(key, value)
 
-    // 主题
-    fun isNight(): Boolean = bool("night", false)
-    fun setNight(value: Boolean) = put("night", value)
+    // 主题：4.0 默认深色（与设计稿一致），浅色 / 跟随系统可在「显示与朗读」切换
+    fun themeMode(): String = str("v4_theme_mode", "dark")
+    fun setThemeMode(v: String) = put("v4_theme_mode", if (v in listOf("auto", "light", "dark")) v else "dark")
+    fun isNight(): Boolean = when (themeMode()) {
+        "light" -> false
+        "auto" -> try {
+            (appCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        } catch (_: Exception) { true }
+        else -> true
+    }
+    fun setNight(value: Boolean) {
+        put("night", value)
+        setThemeMode(if (value) "dark" else "light")
+    }
 
     // 启动页
     fun splashEnabled(): Boolean = bool("splash", true)
@@ -411,6 +426,41 @@ object Prefs {
         morseDotMs(), morseDashMs(), morseCharGap(), morseWordGap(),
         deafblindOutputMode(), deafblindAck()
     ).joinToString("|")
+
+    // ---------- v4.0 新增：显示与朗读 / 迈进2027 / 离线缓存 ----------
+
+    /** 正文字号百分比：85 / 100 / 115 / 130，默认 100。 */
+    fun fontPercent(): Int = sp.getInt("v4_font_percent", 100).coerceIn(80, 160)
+    fun setFontPercent(v: Int) { sp.edit().putInt("v4_font_percent", v.coerceIn(80, 160)).apply() }
+
+    /** 按钮文字百分比：90 / 100 / 115，默认 100。 */
+    fun btnFontPercent(): Int = sp.getInt("v4_btn_font_percent", 100).coerceIn(80, 150)
+    fun setBtnFontPercent(v: Int) { sp.edit().putInt("v4_btn_font_percent", v.coerceIn(80, 150)).apply() }
+
+    /** 迈进2027：用户自建的新年愿望清单，一行一条，带 [x] 表示已完成。 */
+    fun wishes(): String = str("v4_wishes", "")
+    fun setWishes(v: String) = put("v4_wishes", v)
+
+    /** 合集/专栏阅读进度与收藏的栏目。 */
+    fun columnRead(): String = str("v4_column_read", "")
+    fun setColumnRead(v: String) = put("v4_column_read", v)
+
+    /** 聚合新闻缓存（JSON），离线时先展示上一次成功抓取的内容。 */
+    fun feedCache(): String = str("v4_feed_cache", "")
+    fun setFeedCache(v: String) = put("v4_feed_cache", v)
+    fun feedCacheAt(): String = str("v4_feed_cache_at", "")
+    fun setFeedCacheAt(v: String) = put("v4_feed_cache_at", v)
+
+    /** 广播收藏频道 id。 */
+    fun radioFav(): String = str("v4_radio_fav", "")
+    fun setRadioFav(v: String) = put("v4_radio_fav", v)
+
+    /** 4.0 搜索历史（换行分隔，最多 12 条）。 */
+    fun v4SearchHistory(): String = str("v4_search_history", "")
+    fun setV4SearchHistory(v: String) = put("v4_search_history", v)
+
+    @Suppress("unused")
+    private fun int(key: String, fallback: Int): Int = sp.getInt(key, fallback)
 
     fun clearAll() { sp.edit().clear().apply() }
 }

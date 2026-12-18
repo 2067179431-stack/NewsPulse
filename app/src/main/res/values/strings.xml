@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">拾闻·经典版</string>
+    <string name="app_name">拾闻</string>
     <string name="app_subtitle">NewsPulse Classic · 离线优先</string>
     <string name="guest">Guest</string>
     <string name="default_signature">这个人很懒，什么都没留下～</string>
@@ -33,7 +33,7 @@
     <string name="tool_night">夜间模式</string>
     <string name="tool_home">返回主菜单</string>
     <string name="tool_about">关于</string>
-    <string name="version_line">拾闻 Classic v3.7.0 · 离线优先</string>
+    <string name="version_line">拾闻 v4.0.3 · 在线服务</string>
     <string name="about_title">关于本应用</string>
     <string name="more_title">工具与状态</string>
     <!-- V1.11 6.5：辅助服务在系统设置里显示的描述，仅捕获读屏文本下发盲文点显器 -->

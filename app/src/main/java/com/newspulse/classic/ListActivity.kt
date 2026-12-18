@@ -2,161 +2,429 @@ package com.newspulse.classic
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * 「查看更多」落点：某一栏的完整列表页。点条目再进详情正文页。
- * v3.4.3：这一页现在有专属 UI（MoreDetail 概览头 + 专属操作行 + 空态），
- * 不再只是套一个和首页栏目一样的小标题。
+ * 4.0 通用列表页：
+ *  - 「最新 / 突发 / 国内 / 国外」带顶部筛选与 17 类子分类；
+ *  - 专栏、年度盘点、年度关键词；
+ *  - 收藏、消息、设置、更多工具等复用 HomePages 的 4.0 页面。
  */
 class ListActivity : AppCompatActivity(), HomePages.Host {
 
-    private lateinit var body: FrameLayout
-    private var kind: String = HomePages.KIND_DOMESTIC
-    private var pageTitle: String = "完整列表"
+    private lateinit var bodyHost: FrameLayout
+    private var kind = "latest"
+    private var pageTitle = "最新"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.applyNight(this)
-        kind = intent.getStringExtra("kind") ?: HomePages.KIND_DOMESTIC
-        pageTitle = intent.getStringExtra("title") ?: "完整列表"
+        kind = intent.getStringExtra("kind").orEmpty().ifBlank { "latest" }
+        pageTitle = intent.getStringExtra("title").orEmpty().ifBlank { HomePages.titleFor(kind) }
 
-        val c = this as Context
-        val root = Ui.vertical(c).apply {
-            setBackgroundColor(Ui.WINDOW)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+        // 复用主壳整套页面的直接渲染（自带标题）
+        when (kind) {
+            "settings" -> { setContentView(HomePages.settings(this)); return }
+            "more" -> { setContentView(HomePages.moreTools(this)); return }
+            "notifications" -> { setContentView(HomePages.notifications(this)); return }
+            "favorite" -> { setContentView(HomePages.favorite(this)); return }
+            "message" -> { setContentView(HomePages.message(this)); return }
         }
-        root.addView(topBar(c))
-        body = FrameLayout(c).apply {
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.pageBg)
+            fitsSystemWindows = true
+        }
+        if (kind == "column2027") {
+            root.addView(V4.topBar(this, "迈进2027", { Ui.exit(this) }))
+            val strip = NewYear2027.strip(this)
+            (strip.layoutParams as? LinearLayout.LayoutParams)?.height = 0
+            strip.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            root.addView(strip)
+            setContentView(root)
+            return
+        }
+        root.addView(V4.topBar(this, pageTitle, { Ui.exit(this) }) {
+            val refresh = ImageView(this@ListActivity).apply {
+                setImageResource(R.drawable.ic_refresh)
+                setColorFilter(Ui.TEXT)
+                setPadding(Ui.dp(this@ListActivity, 9), Ui.dp(this@ListActivity, 9),
+                    Ui.dp(this@ListActivity, 9), Ui.dp(this@ListActivity, 9))
+                background = Ui.shape(this@ListActivity, Ui.SURFACE2, Ui.STROKE, 10, 1)
+                isClickable = true; isFocusable = true
+                contentDescription = "刷新"
+                setOnClickListener { Motion.pop(this); refreshCurrent() }
+            }
+            addView(refresh, LinearLayout.LayoutParams(Ui.dp(this@ListActivity, 38), Ui.dp(this@ListActivity, 38)))
+        })
+        bodyHost = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
-        root.addView(body)
+        root.addView(bodyHost)
         setContentView(root)
-        load()
-    }
 
-    private fun topBar(c: Context): LinearLayout = Ui.horizontal(c).apply {
-        setBackgroundColor(Ui.topBarBg)
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-        addView(Ui.navBack(c))
-        val t = Ui.text(c, pageTitle, 16f, Ui.WHITE, true, Gravity.CENTER).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        addView(t)
-        addView(Ui.navSpacer(c))
-    }
-
-    private var rowsRef: LinearLayout? = null
-    private var countRef: TextView? = null
-
-    /**
-     * soft=true = 点「刷新」或下拉：复用现有列表容器，不在数据回来前清空 body。
-     * 新数据回调里才 removeAllViews + 重新填行，中间没有空白窗口。
-     */
-    private fun load(soft: Boolean = false) {
-        val c = this as Context
-        val rows: LinearLayout
-        if (soft && rowsRef != null) {
-            rows = rowsRef!!
-        } else {
-            val wrap = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 12)) }
-            rows = Ui.vertical(c)
-            rows.addView(Ui.loadingRow(c))
-            // 专属概览头：栏目标题 / 说明 / 条目数 / 本地缓存标注
-            wrap.addView(MoreDetail.header(c, pageTitle, kind, 0))
-            wrap.addView(rows)
-            // 这一页已经是完整列表，不再摆「查看更多 ›」；改成刷新 + 返回
-            wrap.addView(MoreDetail.actions(c,
-                { load(true) }, { Ui.exit(this) }))
-            rowsRef = rows
-            countRef = wrap.findViewWithTag<TextView>("md_count")
-            body.removeAllViews()
-            body.addView(Ui.scroll(c, wrap))
-        }
-
-        fun fill(list: List<Entry>, status: String) {
-            rows.removeAllViews()
-            if (list.isEmpty()) rows.addView(MoreDetail.empty(c, kind))
-            else list.forEach { e -> rows.addView(Ui.newsRow(c, e) { openDetail(it) }) }
-            Ui.stagger(rows, 50L)
-            // 概览头里的数量就地更新，不重建头部、不丢滚动位置
-            countRef?.text = "共 ${list.size} 条"
-            countRef?.contentDescription = "本栏目共 ${list.size} 条。"
-            note(status)
-        }
-
-        when (kind) {
-            HomePages.KIND_DOMESTIC -> NewsSources.domestic { l, st -> fill(l, st) }
-            HomePages.KIND_WORLD -> NewsSources.world { l, st -> fill(l, st) }
-            HomePages.KIND_VIRTUAL -> NewsSources.virtual(c) { l, st -> fill(l, st) }
-            HomePages.KIND_VIDEO -> fill(VideoSources.entries(), "历史节目占位")
-            HomePages.KIND_LIVE -> fill(NewsSources.live(), "直播占位")
-            HomePages.KIND_TIP -> fill(NewsSources.tip(), "爆料占位")
-            "search" -> {
-                val q = intent.getStringExtra("keyword").orEmpty()
-                note("正在搜索「$q」…")
-                NewsSources.domestic { d, _ ->
-                    NewsSources.world { w, _ ->
-                        NewsSources.virtual(c) { v, _ ->
-                            val all = (d + w + v).distinctBy { it.id }.filter {
-                                it.title.contains(q, true) || it.summary.contains(q, true)
-                            }
-                            fill(all, "匹配 ${all.size} 条")
-                        }
-                    }
-                }
+        when {
+            kind == "latest" || kind == "breaking" || kind == "domestic" || kind == "world" -> showNewsList()
+            kind == "columns" -> showColumns()
+            kind == "review2026" -> showReview()
+            kind == "keyword" -> showKeywords()
+            kind.startsWith("keyword:") -> showKeywordList(kind.removePrefix("keyword:"))
+            kind == "notificationSettings" -> showNotifySettings()
+            kind == "video" -> showSimpleEntries(VideoSources.entries()) { e ->
+                val i = Intent(this, PlayerActivity::class.java)
+                i.putExtra("url", "demo://video"); i.putExtra("audio", false)
+                i.putExtra("name", e.title); i.putExtra("ui_mode", "normal")
+                startActivity(i)
             }
-            "favorite" -> {
-                val l = RssHub.favorites().map {
-                    Entry(it.id, it.title, it.summary, it.source, "", it.link)
-                }
-                fill(l, "收藏 ${l.size} 条")
-                // 收藏页每行补一个「取消收藏」，点完原地重列
-                // 倒序插入，避免边遍历边 addView 打乱索引
-                for (i in l.indices.reversed()) {
-                    val entry = l[i]
-                    val btn = Ui.button(c, "取消收藏") {
-                        RssHub.saveFavorites(RssHub.favorites().filterNot { it.id == entry.id })
-                        load(true)
-                        note("已取消收藏")
-                    }
-                    rows.addView(btn, i + 1)
-                }
-            }
-            "message", "settings", "notifications" -> {
-                rowsRef = null
-                body.removeAllViews()
-                val page = when (kind) {
-                    "message" -> HomePages.message(this)
-                    // v3.4.1：严格按用户存下来的模式分派，不再参考运行时系统态。
-                    // 之前 A11y.mode 会在 TalkBack 开着时把手动选的标准页渲染成盲人版。
-                    "settings" -> when (Prefs.uiMode()) {
-                        A11y.CHOICE_BLIND -> BlindPages.settings(this, this)
-                        A11y.CHOICE_ELDER -> ElderPages.settings(this, this)
-                        else -> HomePages.settings(this)
-                    }
-                    else -> HomePages.notifications(this)
-                }
-                body.addView(page)
-                note("")
-            }
-            else -> fill(emptyList(), "未知栏目")
+            kind == "tip" -> showSimpleEntries(NewsSources.tip()) { e -> openEntry(e) }
+            kind == "live" -> showSimpleEntries(NewsSources.live()) { e -> openEntry(e) }
+            kind == "virtual" -> showVirtualList()
+            else -> showNewsList()
         }
     }
 
-    // ---------- HomePages.Host ----------
+    private var refresher: (() -> Unit)? = null
+
+    private fun refreshCurrent() {
+        refresher?.invoke()
+    }
+
+    // ---------- 新闻列表（最新 / 突发 / 国内 / 国外） ----------
+
+    private fun showNewsList() {
+        val filters = listOf("最新" to "latest", "突发" to "breaking", "国内" to "domestic", "国外" to "world")
+        var filterId = when (kind) { "breaking" -> "breaking"; "domestic" -> "domestic"; "world" -> "world"; else -> "latest" }
+        var category = "全部"
+        var limit = 12
+        var allData: List<Entry> = NewsSources.cached()
+        var noteText = if (allData.isEmpty()) "正在加载…" else "本地缓存 ${allData.size} 条"
+        var loading = false
+
+        val collapse = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.pageBg)
+        }
+        val filterHolder = LinearLayout(this)
+        val catHolder = LinearLayout(this)
+        val listBox = LinearLayout(this).apply { setPadding(0, Ui.dp(this@ListActivity, 4), 0, 0) }
+        val moreHolder = LinearLayout(this).apply { setPadding(0, Ui.dp(this@ListActivity, 8), 0, Ui.dp(this@ListActivity, 18)) }
+        val statusLine = Ui.text(this, noteText, 11f, Ui.MUTED, false, Gravity.CENTER).apply {
+            setPadding(0, Ui.dp(this@ListActivity, 10), 0, 0)
+        }
+        collapse.addView(filterHolder)
+        collapse.addView(catHolder)
+        collapse.addView(statusLine)
+        collapse.addView(listBox)
+        collapse.addView(moreHolder)
+        val sv = Ui.scroll(this, collapse)
+        bodyHost.removeAllViews()
+        bodyHost.addView(sv)
+
+        lateinit var paintFilter: () -> Unit
+        lateinit var paintCat: () -> Unit
+        lateinit var paintList: () -> Unit
+
+        paintFilter = {
+            filterHolder.removeAllViews()
+            val row = Ui.horizontal(this).apply {
+                setPadding(Ui.dp(this@ListActivity, 12), Ui.dp(this@ListActivity, 4), Ui.dp(this@ListActivity, 12), Ui.dp(this@ListActivity, 2))
+            }
+            filters.forEachIndexed { i, (label, id) ->
+                row.addView(V4.chip(this, label, id == filterId) {
+                    filterId = id; category = "全部"; limit = 12; paintFilter(); paintCat(); paintList()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this@ListActivity, 36)
+                    ).apply { setMargins(0, 0, if (i < filters.lastIndex) Ui.dp(this@ListActivity, 8) else 0, 0) }
+                })
+            }
+            val sc = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            }
+            filterHolder.addView(sc)
+        }
+
+        paintCat = {
+            catHolder.removeAllViews()
+            if (filterId == "domestic" || filterId == "world") {
+                val cats = listOf("全部") + NewsSources.CATEGORIES
+                catHolder.addView(V4.chipRow(this, cats, category) { picked ->
+                    category = picked; limit = 12; paintCat(); paintList()
+                }.apply {
+                    (layoutParams as LinearLayout.LayoutParams).setMargins(0, Ui.dp(this@ListActivity, 4), 0, Ui.dp(this@ListActivity, 2))
+                })
+            }
+        }
+
+        fun filtered(): List<Entry> {
+            val l = allData
+            val base = when (filterId) {
+                "breaking" -> l.filter { it.breaking }
+                "domestic" -> l.filter { it.region == "domestic" && it.source != "拾闻演示源" && it.source != "拾闻" }
+                "world" -> l.filter { it.region == "world" && it.source != "拾闻演示源" && it.source != "拾闻" }
+                else -> l.filter { !it.breaking }
+            }
+            return NewsSources.byCategory(base, category)
+        }
+
+        paintList = {
+            val list = filtered()
+            listBox.removeAllViews()
+            if (list.isEmpty()) {
+                val card = V4.card(this, 16)
+                card.addView(Ui.text(this, if (loading) "正在抓取最新内容…" else "暂时没有符合条件的条目", 15f, Ui.TEXT, true))
+                card.addView(Ui.text(this, "点右上角刷新可重新聚合 ${NewsSources.FEEDS.size} 个公开源；离线时显示上次缓存。", 12.5f, Ui.SUB).apply {
+                    setPadding(0, Ui.dp(this@ListActivity, 6), 0, 0)
+                })
+                listBox.addView(card)
+            } else {
+                list.take(limit).forEach { e ->
+                    listBox.addView(Ui.newsRow(this, e) { openEntry(it) })
+                }
+            }
+            moreHolder.removeAllViews()
+            val shown = minOf(limit, list.size)
+            if (list.size > shown) {
+                moreHolder.addView(V4.outlineButton(this, "加载更多（剩余 ${list.size - shown} 条）", {
+                    limit += 12
+                    paintList()
+                }).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this@ListActivity, 44)
+                    ).apply { setMargins(Ui.dp(this@ListActivity, 12), 0, Ui.dp(this@ListActivity, 12), 0) }
+                })
+            } else if (list.isNotEmpty()) {
+                moreHolder.addView(Ui.text(this, "已显示全部 ${list.size} 条", 11.5f, Ui.MUTED, false, Gravity.CENTER))
+            }
+            statusLine.text = noteText + if (list.isNotEmpty()) " · 当前筛选 ${list.size} 条" else ""
+        }
+
+        fun fetch(force: Boolean) {
+            loading = true
+            statusLine.text = "正在聚合 ${NewsSources.FEEDS.size} 个公开源…"
+            NewsSources.all(force) { list, note ->
+                allData = list
+                noteText = note
+                loading = false
+                paintList()
+            }
+        }
+
+        refresher = { fetch(true) }
+        paintFilter(); paintCat(); paintList()
+        if (allData.isEmpty()) fetch(false) else NewsSources.all(false) { list, note ->
+            allData = list; noteText = note; paintList()
+        }
+    }
+
+    // ---------- 专栏 ----------
+
+    private fun showColumns() {
+        val c = this
+        val col = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 20)) }
+        fun columnCard(badge: String, color: Int, title: String, sub: String, body: String, onClick: () -> Unit) {
+            val card = V4.card(c, 16).apply {
+                setOnClickListener { Motion.pop(this); onClick() }
+                isClickable = true; isFocusable = true
+            }
+            card.addView(V4.badge(c, badge, color, Ui.WHITE, 10f))
+            card.addView(Ui.text(c, title, 19f, Ui.TEXT, true).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+            card.addView(Ui.text(c, sub, 12.5f, Ui.SUB).apply { setPadding(0, Ui.dp(c, 4), 0, 0) })
+            card.addView(Ui.text(c, body, 13.5f, Ui.TEXT).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            col.addView(card)
+        }
+        columnCard("NEW", 0xFFFF7A45.toInt(), "迈进2027",
+            "跨年倒计时 · 2027 重要日子 · 新年愿望清单", "每天实时更新的跨年倒计时，2027 年放假安排与节假日一览，还能写下自己的新年愿望。") {
+            openList("column2027", "迈进2027")
+        }
+        columnCard("年度盘点", 0xFF7C3AED.toInt(), "回望 2026",
+            "年度新闻盘点", "把 2026 年值得重读的头条按时间重新梳理，从当前聚合新闻缓存中选取。") {
+            openList("review2026", "2026 年度新闻盘点")
+        }
+        columnCard("数据", 0xFF0F9D8A.toInt(), "2026 年度关键词",
+            "从实时标题里统计", "从当日全部新闻标题中统计高频关键词，看看这一年大家都在关心什么。") {
+            openList("keyword", "年度关键词")
+        }
+        bodyHost.addView(Ui.scroll(c, col))
+    }
+
+    private fun showReview() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 20)) }
+        val intro = V4.card(c, 14)
+        intro.addView(Ui.text(c, "2026 年度新闻盘点", 17f, Ui.TEXT, true))
+        intro.addView(Ui.text(c, "按时间倒序重读这一年。当前展示来自聚合新闻缓存，联网刷新后会补充更多条目。", 12.5f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(c, 6), 0, 0)
+        })
+        root.addView(intro)
+        val box = Ui.vertical(c)
+        root.addView(box)
+        fun paint() {
+            box.removeAllViews()
+            val list = NewYear2027.review2026()
+            if (list.isEmpty()) {
+                box.addView(Ui.text(c, "还没有缓存内容，请先回首页刷新。", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(0, Ui.dp(c, 30), 0, 0)
+                })
+            } else list.forEach { box.addView(Ui.newsRow(c, it) { openEntry(it) }) }
+        }
+        paint()
+        refresher = {
+            NewsSources.all(true) { _, _ -> paint() }
+        }
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    private fun showKeywords() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 20)) }
+        val box = Ui.vertical(c)
+        root.addView(box)
+        fun paint() {
+            box.removeAllViews()
+            val counts = NewYear2027.keywordCounts()
+            if (counts.isEmpty()) {
+                val card = V4.card(c, 16)
+                card.addView(Ui.text(c, "还没有统计数据", 15f, Ui.TEXT, true))
+                card.addView(Ui.text(c, "新闻缓存为空，请先回首页刷新新闻。", 12.5f, Ui.SUB).apply {
+                    setPadding(0, Ui.dp(c, 6), 0, 0)
+                })
+                box.addView(card)
+                return
+            }
+            val card = V4.card(c, 14)
+            card.addView(Ui.text(c, "出现在今日新闻标题里的次数", 12f, Ui.SUB))
+            counts.forEachIndexed { i, (w, n) ->
+                val row = Ui.horizontal(c).apply {
+                    setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 10))
+                    isClickable = true; isFocusable = true
+                    setOnClickListener { openList("keyword:$w", w) }
+                }
+                row.addView(Ui.text(c, "${i + 1}", 13f, Ui.MUTED, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 28), LinearLayout.LayoutParams.WRAP_CONTENT)
+                })
+                row.addView(Ui.text(c, w, 15f, Ui.TEXT, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(Ui.text(c, "$n 次  ›", 12.5f, Ui.ACCENT))
+                card.addView(row)
+                if (i < counts.lastIndex) card.addView(Ui.divider(c))
+            }
+            box.addView(card)
+        }
+        paint()
+        refresher = { NewsSources.all(true) { _, _ -> paint() } }
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    private fun showKeywordList(word: String) {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 20)) }
+        val box = Ui.vertical(c)
+        root.addView(box)
+        fun paint() {
+            box.removeAllViews()
+            val list = NewsSources.cached().filter { it.title.contains(word) || it.summary.contains(word) }.take(40)
+            if (list.isEmpty()) {
+                box.addView(Ui.text(c, "缓存里暂时没有包含「$word」的条目。", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(0, Ui.dp(c, 30), 0, 0)
+                })
+            } else list.forEach { box.addView(Ui.newsRow(c, it) { openEntry(it) }) }
+        }
+        paint()
+        refresher = { NewsSources.all(true) { _, _ -> paint() } }
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    // ---------- 通知设置 ----------
+
+    private fun showNotifySettings() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 20)) }
+        root.addView(Ui.section(c, "通知"))
+        val card = V4.card(c, 4)
+        card.addView(V4.row(c, "通知权限", if (Notify.hasPermission(c)) "已开启" else "未开启 · 点此申请", onClick = {
+            Notify.ensurePermission(this)
+            bodyHost.removeAllViews()
+            showNotifySettingsFrame()
+        }))
+        card.addView(Ui.divider(c))
+        card.addView(V4.row(c, "新闻推送", if (Prefs.newsNotify()) "已开启（退到后台后推送）" else "关闭", onClick = {
+            Prefs.setNewsNotify(!Prefs.newsNotify())
+            if (Prefs.newsNotify()) Notify.ensurePermission(this)
+            note(if (Prefs.newsNotify()) "新闻推送已开启" else "新闻推送已关闭")
+            bodyHost.removeAllViews()
+            showNotifySettingsFrame()
+        }))
+        card.addView(Ui.divider(c))
+        card.addView(V4.row(c, "音频不中断", if (Prefs.audioKeepAlive()) "已开启" else "关闭", onClick = {
+            Prefs.setAudioKeepAlive(!Prefs.audioKeepAlive())
+            note(if (Prefs.audioKeepAlive()) "音频不中断已开启" else "音频不中断已关闭")
+            bodyHost.removeAllViews()
+            showNotifySettingsFrame()
+        }))
+        root.addView(card)
+        root.addView(Ui.text(c, "提示：通知权限首次使用需要系统弹窗确认；未授权时仅站内通知生效。", 11.5f, Ui.MUTED).apply {
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 10), Ui.dp(c, 18), 0)
+        })
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    private fun showNotifySettingsFrame() {
+        // 重新构建通知设置主体（顶栏保留）
+        showNotifySettings()
+    }
+
+    // ---------- 简易条目页 ----------
+
+    private fun showSimpleEntries(list: List<Entry>, onClick: (Entry) -> Unit) {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 18)) }
+        if (list.isEmpty()) {
+            root.addView(Ui.text(c, "暂无条目", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                setPadding(0, Ui.dp(c, 30), 0, 0)
+            })
+        } else list.forEach { e -> root.addView(Ui.newsRow(c, e) { onClick(it) }) }
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    private fun showVirtualList() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 18)) }
+        val box = Ui.vertical(c)
+        box.addView(Ui.loadingRow(c, "正在加载…"))
+        root.addView(box)
+        bodyHost.addView(Ui.scroll(c, root))
+        refresher = {
+            NewsSources.virtual(c) { list, _ ->
+                box.removeAllViews()
+                list.forEach { box.addView(Ui.newsRow(c, it) { openEntry(it) }) }
+            }
+        }
+        refresher?.invoke()
+    }
+
+    private fun openEntry(e: Entry) {
+        val i = Intent(this, DetailActivity::class.java)
+        Entry.putInto(i, e)
+        startActivity(i)
+    }
+
+    // ---------- Host ----------
 
     override fun ctx(): Context = this
     override fun openList(kind: String, title: String) {
@@ -164,20 +432,13 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         i.putExtra("kind", kind); i.putExtra("title", title)
         startActivity(i)
     }
-    override fun openDetail(e: Entry) {
-        val i = Intent(this, DetailActivity::class.java)
-        Entry.putInto(i, e)
-        startActivity(i)
-    }
+    override fun openDetail(e: Entry) { openEntry(e) }
     override fun note(msg: String) { if (msg.isNotBlank()) Dialogs.toast(this, msg) }
-    override fun openLogin() { openAccount() }
-    override fun openAccount() {
-        startActivity(Intent(this, AccountActivity::class.java))
+    override fun openLogin() { startActivity(Intent(this, AccountActivity::class.java)) }
+    override fun openAccount() { startActivity(Intent(this, AccountActivity::class.java)) }
+    override fun openTest() {
+        Dialogs.password(this) { startActivity(Intent(this, TestModeActivity::class.java)) }
     }
-    override fun openTest() { Dialogs.password(this) { startActivity(Intent(this, TestModeActivity::class.java)) } }
-    override fun toggleNight() {
-        // v3.4.2：只交给 Theme / AppCompatDelegate，绝不手动 recreate
-        Theme.toggle(this)
-    }
+    override fun toggleNight() { Theme.toggle(this) }
     override fun openNotifications() { openList("notifications", "通知") }
 }

@@ -2,10 +2,12 @@ package com.newspulse.classic
 
 /**
  * 全站版本号唯一来源。界面页脚、关于页、朗读文案一律从这里取。
+ * 4.0.3：全量 UI 重构 + 多源聚合 + 播客/广播播放器重做 + 迈进2027。
  */
 object AppVer {
-    const val CODE = 31
-    const val NAME = "3.8.34"
-    const val DISPLAY = "v3.8.34"
-    const val LINE = "拾闻 Classic v3.8.34 · 在线服务"
+    const val CODE = 40
+    const val NAME = "4.0.3"
+    const val DISPLAY = "v4.0.3"
+    const val LINE = "拾闻 Classic v4.0.3 · 在线服务"
+    const val BRAND_NAME = "拾闻"
 }

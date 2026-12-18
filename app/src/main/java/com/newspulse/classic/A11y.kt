@@ -78,11 +78,15 @@ object A11y {
     // ================================================================
 
     /** 长辈模式（含叠加）1.38 倍；盲人单独 1.22 倍；盲聋黑屏无所谓。 */
-    fun scale(): Float = when {
-        mode == Mode.DEAFBLIND -> 1f
-        elderOverlay || mode == Mode.ELDER -> 1.38f
-        mode == Mode.BLIND -> 1.22f
-        else -> 1f
+    fun scale(): Float {
+        val base = when {
+            mode == Mode.DEAFBLIND -> 1f
+            elderOverlay || mode == Mode.ELDER -> 1.38f
+            mode == Mode.BLIND -> 1.22f
+            else -> 1f
+        }
+        val user = try { Prefs.fontPercent() / 100f } catch (_: Exception) { 1f }
+        return base * user
     }
 
     private fun minSp(): Float = when {

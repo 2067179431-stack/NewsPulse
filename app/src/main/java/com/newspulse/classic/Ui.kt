@@ -41,8 +41,8 @@ object Ui {
     const val AMBER = 0xFFFFC107.toInt()
     const val YELLOW = 0xFFFFD54F.toInt()
     const val RED = 0xFFE53935.toInt()
-    const val BRAND = 0xFF4F46E5.toInt()
-    const val BRAND_DARK = 0xFF3730A3.toInt()
+    const val BRAND = 0xFF3B82F6.toInt()
+    const val BRAND_DARK = 0xFF1D4ED8.toInt()
     const val PURPLE = 0xFF7C3AED.toInt()
     const val CYAN = 0xFF22D3EE.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()   // 恒白：品牌栏文字、测试模式黑页、弹窗标题
@@ -53,13 +53,12 @@ object Ui {
      * 顶栏底色：浅色用品牌紫，深色必须跟着深色底走，不再是一整条亮紫。
      * 之前深色下顶栏仍是亮紫，和下面的深底完全不搭 —— 这条就是修它。
      */
-    val topBarBg: Int get() = themeColor("brand")
-        ?: if (night) 0xFF141821.toInt() else BRAND
-    val topBarDark: Int get() = if (night) 0xFF08090C.toInt() else BRAND_DARK
+    val topBarBg: Int get() = themeColor("brand") ?: pageBg
+    val topBarDark: Int get() = if (night) 0xFF0A0E15.toInt() else 0xFF1E40AF.toInt()
     /** 品牌色用作文字 / 图标 / 边框时，深色必须提亮，否则深底深字看不见。 */
-    val BRAND_TEXT: Int get() = if (night) 0xFFA5B4FC.toInt() else BRAND
+    val BRAND_TEXT: Int get() = if (night) 0xFF6EA8FF.toInt() else 0xFF2563EB.toInt()
     /** 字幕条「最新 / 突发」标签底色：两套都保证白字可读。 */
-    val tickerLabelBg: Int get() = if (night) 0xFF4338CA.toInt() else BRAND
+    val tickerLabelBg: Int get() = 0xFFE5484D.toInt()
 
     /** 深色模式开关。开启后所有程序化界面都是深色，不只是 XML 布局。 */
     var night: Boolean = false
@@ -104,30 +103,33 @@ object Ui {
     //  4) 彩色标题条上的文字由 A11y.onColor(bg) 按亮度自动选黑或白；
     //  5) 视频画面 / 封面渐变属图片内容，不跟色板翻。
     // ================================================================
-    val TEXT: Int get() = if (night) 0xFFF3F4F6.toInt() else 0xFF20222B.toInt()
-    val SUB: Int get() = if (night) 0xFFC3CAD8.toInt() else 0xFF5B6376.toInt()
-    val MUTED: Int get() = if (night) 0xFFA9B2C3.toInt() else 0xFF6B7280.toInt()
+    val TEXT: Int get() = if (night) 0xFFF2F5FA.toInt() else 0xFF10151F.toInt()
+    val SUB: Int get() = if (night) 0xFF97A4BA.toInt() else 0xFF5C697D.toInt()
+    val MUTED: Int get() = if (night) 0xFF7E8CA4.toInt() else 0xFF7A879B.toInt()
     val ACCENT: Int get() = themeColor("accent")
-        ?: if (night) 0xFFA5B4FC.toInt() else 0xFF4338CA.toInt()
-    val OK: Int get() = if (night) 0xFF4ADE80.toInt() else 0xFF15803D.toInt()
-    val WARN: Int get() = if (night) 0xFFFFB74D.toInt() else 0xFFB45309.toInt()
-    val DANGER: Int get() = if (night) 0xFFFF8A80.toInt() else 0xFFB91C1C.toInt()
+        ?: if (night) 0xFF6EA8FF.toInt() else 0xFF2563EB.toInt()
+    val OK: Int get() = if (night) 0xFF34D399.toInt() else 0xFF0F8A5F.toInt()
+    val WARN: Int get() = if (night) 0xFFFBBF24.toInt() else 0xFFB45309.toInt()
+    val DANGER: Int get() = if (night) 0xFFF87171.toInt() else 0xFFC62828.toInt()
+    /** 4.0 卡片描边色：深色一圈微亮边，浅色一圈冷灰边。 */
+    val STROKE: Int get() = if (night) 0xFF222B3B.toInt() else 0xFFDCE4EF.toInt()
+    val SURFACE2: Int get() = if (night) 0xFF182030.toInt() else 0xFFF1F5FB.toInt()
 
-    val DIVIDER: Int get() = if (night) 0xFF2A2F3A.toInt() else 0xFFE3E6EF.toInt()
-    val WINDOW: Int get() = if (night) 0xFF08090C.toInt() else 0xFFF2F3F7.toInt()
-    val surface: Int get() = if (night) 0xFF141821.toInt() else 0xFFFFFFFF.toInt()
-    val chip: Int get() = if (night) 0xFF1C2333.toInt() else 0xFFEDEFFF.toInt()
-    val shade: Int get() = if (night) 0xFF0D1017.toInt() else 0xFFF2F3F7.toInt()
-    val cardAlt: Int get() = if (night) 0xFF161B26.toInt() else 0xFFECEFF7.toInt()
-    val hintBg: Int get() = if (night) 0xFF3A2A10.toInt() else 0xFFFFF3D6.toInt()
+    val DIVIDER: Int get() = if (night) 0xFF212A39.toInt() else 0xFFE3E9F2.toInt()
+    val WINDOW: Int get() = if (night) 0xFF0B0E14.toInt() else 0xFFF4F6FA.toInt()
+    val surface: Int get() = if (night) 0xFF121722.toInt() else 0xFFFFFFFF.toInt()
+    val chip: Int get() = if (night) 0xFF1A2232.toInt() else 0xFFEAF0F8.toInt()
+    val shade: Int get() = if (night) 0xFF0E131C.toInt() else 0xFFF0F4FA.toInt()
+    val cardAlt: Int get() = if (night) 0xFF161D2B.toInt() else 0xFFEEF2F8.toInt()
+    val hintBg: Int get() = if (night) 0xFF3A2B10.toInt() else 0xFFFFF3D6.toInt()
     val pageBg: Int get() = themeColor("pageBg")
-        ?: if (night) 0xFF0E1016.toInt() else 0xFFF7F8FC.toInt()
-    val coverFrame: Int get() = if (night) 0xFF171B29.toInt() else 0xFFE8E5F6.toInt()
-    val coverCore: Int get() = if (night) 0xFF2B2350.toInt() else 0xFFCFC6F2.toInt()
-    /** 按钮底色：两套都保证白字 ≥4.5:1。 */
-    val accentFill: Int get() = if (night) 0xFF7C5CFF.toInt() else 0xFF6D4DE0.toInt()
+        ?: if (night) 0xFF0B0E14.toInt() else 0xFFF4F6FA.toInt()
+    val coverFrame: Int get() = if (night) 0xFF16233A.toInt() else 0xFFDCE6F7.toInt()
+    val coverCore: Int get() = if (night) 0xFF1E3A66.toInt() else 0xFFB9CDF0.toInt()
+    /** 按钮底色：白字可读的 4.0 品牌蓝。 */
+    val accentFill: Int get() = if (night) 0xFF3B7BF0.toInt() else 0xFF2F6FEB.toInt()
 
-    fun applyNight(c: Context) { night = Prefs.isNight() }
+fun applyNight(c: Context) { night = Prefs.isNight() }
 
     fun dp(c: Context, v: Int): Int =
         (v * c.resources.displayMetrics.density + 0.5f).toInt()
@@ -239,10 +241,18 @@ object Ui {
         )
         lp.setMargins(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6))
         layoutParams = lp
-        background = rounded(surface, 0, 6)
+        background = shape(c, surface, STROKE, 14, 1)
         setPadding(dp(c, pad), dp(c, pad), dp(c, pad), dp(c, pad))
-        elevation = dp(c, 1).toFloat()
+        elevation = 0f
     }
+
+    /** 4.0：真正按 dp 取圆角的圆角矩形（card / chip / input 共用）。 */
+    fun shape(c: Context, fill: Int, stroke: Int = 0, radiusDp: Int = 14, strokeDp: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(c, radiusDp).toFloat()
+            if (strokeDp > 0) setStroke(dp(c, strokeDp), stroke)
+        }
 
     fun rounded(fill: Int, stroke: Int = 0, radiusDp: Int = 6, strokePx: Int = 0): GradientDrawable =
         GradientDrawable().apply {
@@ -447,22 +457,33 @@ object Ui {
 
     // ---------- 栏目通用组件 ----------
 
-    fun section(c: Context, title: String): LinearLayout = horizontal(c).apply {
+    fun section(c: Context, title: String): LinearLayout = sectionMore(c, title, "", null)
+
+    /** 4.0 栏目标题：左侧蓝色竖条 + 18 号粗体 + 右侧「查看更多 ›」。 */
+    fun sectionMore(c: Context, title: String, more: String = "", onMore: (() -> Unit)? = null): LinearLayout = horizontal(c).apply {
         val bar = View(c).apply {
-            setBackgroundColor(BRAND)
-            layoutParams = LinearLayout.LayoutParams(dp(c, 3), dp(c, 18))
+            background = shape(c, accentFill, 0, 3)
+            layoutParams = LinearLayout.LayoutParams(dp(c, 4), dp(c, 19))
         }
         addView(bar)
-        val t = text(c, title, 16f, TEXT, true)
+        val t = text(c, title, 18f, TEXT, true)
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        lp.setMargins(dp(c, 8), 0, 0, 0)
+        lp.setMargins(dp(c, 9), 0, 0, 0)
         t.layoutParams = lp
         addView(t)
+        if (more.isNotBlank() && onMore != null) {
+            addView(text(c, "$more ›", 12.5f, ACCENT).apply {
+                setPadding(dp(c, 8), dp(c, 6), 0, dp(c, 6))
+                isClickable = true; isFocusable = true
+                setOnClickListener { Motion.pop(this); onMore() }
+                A11y.tag(this, "$more，双击展开")
+            })
+        }
         val lp2 = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        lp2.setMargins(0, dp(c, 12), 0, dp(c, 6))
+        lp2.setMargins(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 8))
         layoutParams = lp2
     }
 
@@ -492,30 +513,45 @@ object Ui {
     }
 
     fun button(c: Context, label: String, onClick: () -> Unit): TextView =
-        text(c, label, 13f, BRAND, true, Gravity.CENTER).apply {
-            background = rounded(chip, BRAND, 6, dp(c, 1))
+        text(c, label, 13.5f, WHITE, true, Gravity.CENTER).apply {
+            background = shape(c, accentFill, 0, 10)
+            setPadding(dp(c, 16), dp(c, 9), dp(c, 16), dp(c, 9))
+            minHeight = dp(c, 38)
+            gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
             // v22：全站按钮统一带回弹，点击反馈不再硬跳
             setOnClickListener { Motion.pop(this); onClick() }
         }
 
-    /** 一条新闻：左缩略图 + 右侧两行标题与来源，点击进入详情。 */
+    /** 4.0 次级按钮：透明底 + 描边 + 主文字色。 */
+    fun outlineButton(c: Context, label: String, onClick: () -> Unit): TextView =
+        text(c, label, 13.5f, TEXT, false, Gravity.CENTER).apply {
+            background = shape(c, 0x00000000, STROKE, 10, 1)
+            setPadding(dp(c, 16), dp(c, 9), dp(c, 16), dp(c, 9))
+            minHeight = dp(c, 38)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { Motion.pop(this); onClick() }
+        }
+
+    /** 一条新闻：4.0 圆角描边卡片，左缩略图 + 右侧标题与来源，点击进入详情。 */
     fun newsRow(c: Context, e: Entry, onClick: (Entry) -> Unit): LinearLayout = horizontal(c).apply {
         val lp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        lp.setMargins(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6))
+        lp.setMargins(dp(c, 12), dp(c, 5), dp(c, 12), dp(c, 5))
         layoutParams = lp
-        background = rounded(surface, 0, 6)
-        setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10))
-        elevation = dp(c, 1).toFloat()
-        // v1.0 3.2：新闻行完整朗读（有序号时由调用方覆盖）
+        background = shape(c, surface, STROKE, 14, 1)
+        setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12))
         A11y.tag(this, Talk.newsItem(0, 0, e.title, e.source, e.date))
 
         val thumb = ImageView(c).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(c, 62), dp(c, 52))
+            layoutParams = LinearLayout.LayoutParams(dp(c, 58), dp(c, 58)).apply {
+                setMargins(0, 0, dp(c, 12), 0)
+            }
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = thumbPlaceholder(e.id)
             if (e.imageUrl.isNotBlank()) loadImage(e.imageUrl, this)
@@ -523,28 +559,21 @@ object Ui {
         addView(thumb)
 
         val right = vertical(c).apply {
-            val rlp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            rlp.setMargins(dp(c, 10), 0, 0, 0)
-            layoutParams = rlp
-            addView(text(c, e.title, 14f, TEXT, true))
-            val meta = "${e.source}  ·  ${e.date}"
-            val m = text(c, meta, 11f, SUB)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(text(c, e.title, 15.5f, TEXT, true).apply { maxLines = 2 })
+            val meta = (if (e.breaking) "突发 · " else "") + e.source + "  ·  " + e.date
+            val m = text(c, meta, 11.5f, if (e.breaking) DANGER else SUB)
             val mlp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            mlp.setMargins(0, dp(c, 4), 0, 0)
+            mlp.setMargins(0, dp(c, 6), 0, 0)
             m.layoutParams = mlp
             addView(m)
-            if (e.summary.isNotBlank()) {
-                val s = text(c, e.summary, 11f, SUB)
-                s.maxLines = 2
-                addView(s)
-            }
         }
         addView(right)
 
-        setOnClickListener { onClick(e) }
+        setOnClickListener { Motion.pop(this); onClick(e) }
     }
 
     fun thumbPlaceholder(seed: String): GradientDrawable {
@@ -564,7 +593,7 @@ object Ui {
     fun carousel(c: Context, items: List<Entry>, onClick: (Entry) -> Unit): FrameLayout {
         val root = FrameLayout(c).apply {
             val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 170)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 192)
             )
             lp.setMargins(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8))
             layoutParams = lp
@@ -586,7 +615,7 @@ object Ui {
 
         val shade = View(c).apply {
             layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(c, 74), Gravity.BOTTOM
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(c, 118), Gravity.BOTTOM
             )
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
@@ -595,7 +624,7 @@ object Ui {
         }
         root.addView(shade)
 
-        val caption = text(c, "", 15f, WHITE, true).apply {
+        val caption = text(c, "", 19f, WHITE, true).apply {
             val lp = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,

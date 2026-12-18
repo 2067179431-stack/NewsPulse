@@ -128,98 +128,93 @@ class AboutActivity : AppCompatActivity() {
 
     private fun build(): View {
         val c = this as Context
-        // v3.8.1：长辈 / 视障不再跳标准版小字白底页，各自画一套。
         when (uiKind()) {
             "elder" -> return buildElder(c)
             "blind" -> return buildBlind(c)
         }
-        val page = LeanUi.page(c)
-
-        page.addView(Ui.horizontal(c).apply {
-            setBackgroundColor(Ui.topBarBg)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-            addView(Ui.navBack(c))
-            addView(Ui.text(c, "关于本应用", 17f, Ui.WHITE, true, Gravity.CENTER).apply {
-                layoutParams = android.widget.LinearLayout.LayoutParams(
-                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            })
-            addView(Ui.navSpacer(c))
-        })
-
-        // 主视觉
-        val hero = LeanUi.group(c)
-        hero.addView(Ui.text(c, "拾  闻", 26f, Ui.TEXT, true, Gravity.CENTER).apply {
-            setPadding(0, Ui.dp(c, 18), 0, Ui.dp(c, 6))
-        })
-        hero.addView(Ui.text(c, "拾闻 Classic", 17f, Ui.TEXT, true, Gravity.CENTER))
-        hero.addView(Ui.text(c, "${AppVer.DISPLAY} · 离线优先", 11f, Ui.SUB, false, Gravity.CENTER).apply {
-            A11y.tag(this, Talk.version(AppVer.NAME))
-            setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 8))
-        })
-        hero.addView(Ui.text(c, "一款离线优先、面向内网环境的新闻阅读客户端。",
-            13f, Ui.SUB, false, Gravity.CENTER).apply {
-            setPadding(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 18))
-        })
-        page.addView(hero)
-
-        page.addView(LeanUi.groupTitle(c, "制作 / 模型"))
-        val g1 = LeanUi.group(c)
-        listOf(
-            "制作：元宝（Yuanbao）AI 助手",
-            "使用模型：腾讯混元大模型",
-            "内容来自网络，仅作技术验证与个人使用。"
-        ).forEach {
-            g1.addView(Ui.text(c, it, 14f, Ui.TEXT).apply {
-                setPadding(Ui.dp(c, 16), Ui.dp(c, 9), Ui.dp(c, 16), Ui.dp(c, 9))
-            })
+        val root = android.widget.FrameLayout(c).apply {
+            setBackgroundColor(Ui.pageBg)
         }
-        page.addView(g1)
-
-        page.addView(LeanUi.groupTitle(c, "制作公司"))
-        val g2 = LeanUi.group(c)
-        g2.addView(Ui.text(c, "富士精文发展有限公司", 15f, Ui.TEXT).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 16), Ui.dp(c, 12))
+        // 4.0：居中「关于弹窗」卡片（预览 20）
+        val scroll = Ui.scroll(c, Ui.vertical(c).apply {
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 22), Ui.dp(c, 18), Ui.dp(c, 26))
+            gravity = Gravity.CENTER_HORIZONTAL
         })
-        page.addView(g2)
-
-        page.addView(LeanUi.groupTitle(c, "对公位置"))
-        val g3 = LeanUi.group(c)
-        g3.addView(Ui.text(c, "富士旧城区国会大厦6楼", 14f, Ui.TEXT).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 11), Ui.dp(c, 16), Ui.dp(c, 4))
+        val body = scroll.getChildAt(0) as LinearLayout
+        val card = Ui.vertical(c).apply {
+            background = Ui.shape(c, Ui.surface, Ui.STROKE, 20, 1)
+            setPadding(Ui.dp(c, 20), Ui.dp(c, 22), Ui.dp(c, 20), Ui.dp(c, 18))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        // 图标
+        card.addView(Ui.text(c, "闻", 30f, Ui.WHITE, true, Gravity.CENTER).apply {
+            background = Ui.shape(c, Ui.accentFill, 0, 18)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 68), Ui.dp(c, 68)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         })
-        g3.addView(Ui.text(c, "靠近人力资源主管办公室", 13f, Ui.SUB).apply {
-            setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 12))
+        card.addView(Ui.text(c, "关于拾闻 4.0", 22f, Ui.TEXT, true, Gravity.CENTER).apply {
+            setPadding(0, Ui.dp(c, 12), 0, 0)
         })
-        page.addView(g3)
-
-        page.addView(LeanUi.groupTitle(c, "办公位置 · 商业咨询"))
-        val g4 = LeanUi.group(c)
-        g4.addView(Ui.text(c, "富士海淀区合胜汇办公 A 栋6楼", 14f, Ui.TEXT).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 16), Ui.dp(c, 12))
+        card.addView(V4.badge(c, AppVer.DISPLAY, 0x263B7BF0, Ui.ACCENT, 11.5f).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, Ui.dp(c, 8), 0, Ui.dp(c, 8))
+            }
+            setPadding(Ui.dp(c, 10), Ui.dp(c, 3), Ui.dp(c, 10), Ui.dp(c, 3))
         })
-        page.addView(g4)
+        card.addView(Ui.text(c, "一款离线优先、面向内网环境的新闻阅读客户端。",
+            13f, Ui.SUB, false, Gravity.CENTER).apply {
+            setPadding(0, 0, 0, Ui.dp(c, 12))
+        })
+        card.addView(Ui.divider(c))
 
-        // v3.8.31 更新栏收口：只留「检查更新」一行。
-        // 点进去先真查，再出「当前版本 / 最新版本 / 更新内容」信息卡，
-        // 卡里三按钮：更新 / 本地更新 / 暂不更新。
-        // 原来「本地资源包」那七个按钮（选包、安装包、回滚、回退…）全部下架，
-        // 能力仍在 ResPack 里，测试模式自测用，不占正常界面。
-        page.addView(LeanUi.groupTitle(c, "更新"))
-        val actions = LeanUi.group(c)
-        actions.addView(LeanUi.row(c, "检查更新", "${AppVer.DISPLAY} · 检查并更新") {
+        val rows = listOf(
+            "制作" to "元宝（Yuanbao）AI 助手",
+            "使用模型" to "腾讯混元大模型",
+            "制作公司" to "富士精文发展有限公司",
+            "对公位置" to "富士旧城区国会大厦 6 楼，靠近人力资源主管办公室",
+            "办公位置 · 商业咨询" to "富士海淀区合胜汇办公 A 栋 6 楼",
+            "版本说明" to "拾闻 Classic · 离线优先 · 内网环境友好",
+            "说明" to "内容来自网络，仅作技术验证与个人使用。"
+        )
+        rows.forEachIndexed { i, (k, v) ->
+            val box = Ui.vertical(c).apply {
+                setPadding(0, Ui.dp(c, 11), 0, Ui.dp(c, 11))
+            }
+            box.addView(Ui.text(c, k, 11.5f, Ui.MUTED))
+            box.addView(Ui.text(c, v, 14f, Ui.TEXT, k == "制作公司").apply {
+                setPadding(0, Ui.dp(c, 3), 0, 0)
+                setLineSpacing(Ui.dp(c, 3).toFloat(), 1.15f)
+            })
+            card.addView(box)
+            if (i < rows.lastIndex) card.addView(Ui.divider(c))
+        }
+
+        card.addView(V4.primaryButton(c, "检查更新", {
             val a = c as? android.app.Activity
             if (a != null) UpdateFlow.check(a)
+        }).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 46)
+            ).apply { setMargins(0, Ui.dp(c, 14), 0, 0) }
         })
-        actions.addView(LeanUi.action(c, "返回主菜单") {
-            val i = Intent(this, MainActivity::class.java)
-            i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            startActivity(i)
+        card.addView(V4.outlineButton(c, "返回", {
             finish()
+        }).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)
+            ).apply { setMargins(0, Ui.dp(c, 8), 0, 0) }
         })
-        page.addView(actions)
-        page.addView(LeanUi.footer(c, AppVer.LINE))
-        return Ui.scroll(c, page)
+        body.addView(card)
+        body.addView(Ui.text(c, AppVer.LINE, 11f, Ui.MUTED, false, Gravity.CENTER).apply {
+            setPadding(0, Ui.dp(c, 12), 0, 0)
+        })
+        root.addView(scroll)
+        return root
     }
 }

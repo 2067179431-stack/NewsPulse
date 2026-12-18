@@ -113,6 +113,7 @@ class PlayerActivity : AppCompatActivity() {
         if (stream == "audio") audio = true
         if (stream == "video") audio = false
         if (url.isBlank()) { finish(); return }
+        isDemo = url.startsWith("demo://") || url.startsWith("local://")
         // 非全屏时仍固定竖屏；全屏按钮再切横屏
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         // v3.5：Android 13+ 通知权限，后台播放/媒体控制需要
@@ -350,7 +351,685 @@ class PlayerActivity : AppCompatActivity() {
         return page
     }
 
+    // v4.0 播放器新增状态
+    private var seekBar: android.widget.SeekBar? = null
+    private var timeNow: TextView? = null
+    private var timeTotal: TextView? = null
+    private var videoOverlay: TextView? = null
+    private var subtitleView: TextView? = null
+    private var subtitleOn = false
+    private var qualityIdx = 0
+    private var qualityBtn: TextView? = null
+    private var speedIdx = 1
+    private var speedBtn: TextView? = null
+    private var favBtn40: TextView? = null
+    private var timerRun: Runnable? = null
+    private var progressTick: Runnable? = null
+    private var isDemo = false
+    private var seeking = false
+    private var preparedAt = 0L
+
+    // ====================== v4.0 标准播放页（预览 14 / 15） ======================
+
     private fun buildNormal(): View {
+        val c = this as Context
+        val page = Ui.vertical(c).apply {
+            setBackgroundColor(Ui.pageBg)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        pageRoot = page
+        page.addView(buildPlayerTopBar(c))
+        if (audio) {
+            val sv = Ui.scroll(c, buildAudio40(c))
+            sv.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            page.addView(sv)
+        } else {
+            buildVideo40(c, page)
+        }
+        return page
+    }
+
+    private fun buildPlayerTopBar(c: Context): LinearLayout = Ui.horizontal(c).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 6))
+        addView(V4.backChip(c) { Ui.exit(this@PlayerActivity) })
+        addView(Ui.text(c, if (audio) "广播播放器" else "视频播放器", 16f, Ui.TEXT, true).apply {
+            setPadding(Ui.dp(c, 10), 0, 0, 0)
+        })
+        addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        val pill = Ui.text(c, if (isDemo) "本地演示" else "直播流", 11.5f,
+            if (isDemo) Ui.ACCENT else Ui.OK, true, Gravity.CENTER).apply {
+            background = Ui.shape(c, Ui.SURFACE2, Ui.STROKE, 10, 1)
+            setPadding(Ui.dp(c, 10), Ui.dp(c, 5), Ui.dp(c, 10), Ui.dp(c, 5))
+            isClickable = true; isFocusable = true
+            contentDescription = "播放来源：" + (if (isDemo) "本地演示" else "直播流") + "。点按打开更多操作。"
+            setOnClickListener { showMoreMenu() }
+        }
+        addView(pill, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(c, 32)
+        ))
+    }
+
+    private fun hLine(c: Context): View = View(c).apply {
+        background = Ui.shape(c, Ui.STROKE, 0, 1)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
+        )
+    }
+
+    // ---------- 音频 4.0 ----------
+
+    private fun buildAudio40(c: Context): LinearLayout {
+        val root = Ui.vertical(c).apply {
+            setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 24))
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val sched = Epg.forChannel(channelId, name)
+        val hasEpg = sched !== Epg.NONE
+        val nowText = when {
+            hasEpg -> sched.now
+            isDemo -> "拾闻 4.0 广播 · 本地演示音频"
+            else -> "本频道暂无节目单"
+        }
+
+        // 蓝色大圆标
+        val discWrap = FrameLayout(c).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 142), Ui.dp(c, 142)).apply {
+                setMargins(0, Ui.dp(c, 14), 0, Ui.dp(c, 4))
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        }
+        discWrap.addView(View(c).apply {
+            layoutParams = FrameLayout.LayoutParams(Ui.dp(c, 142), Ui.dp(c, 142))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Ui.accentFill)
+            }
+            elevation = Ui.dp(c, 6).toFloat()
+        })
+        discWrap.addView(Ui.text(c, "♫", 56f, Ui.WHITE, true, Gravity.CENTER).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        })
+        root.addView(discWrap)
+
+        // 正在直播胶囊
+        root.addView(Ui.text(c, "● 正在直播", 12f, 0xFF4ADE80.toInt(), true, Gravity.CENTER).apply {
+            background = Ui.shape(c, 0x1F22C55E, 0x3322C55E, 13, 1)
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 5), Ui.dp(c, 12), Ui.dp(c, 5))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, Ui.dp(c, 8), 0, Ui.dp(c, 8)) }
+        })
+
+        // 频道名 / 节目名
+        root.addView(Ui.text(c, name.ifBlank { if (audio) "广播播放器" else "视频播放器" },
+            24f, Ui.TEXT, true, Gravity.CENTER))
+        root.addView(Ui.text(c, nowText, 14f, Ui.SUB, false, Gravity.CENTER).apply {
+            setPadding(Ui.dp(c, 24), Ui.dp(c, 6), Ui.dp(c, 24), Ui.dp(c, 12))
+        })
+
+        // 进度或直播条
+        if (isDemo) {
+            val prog = Ui.horizontal(c).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(c, 16), Ui.dp(c, 2), Ui.dp(c, 16), 0)
+            }
+            val sb = android.widget.SeekBar(c).apply {
+                max = 1000
+                progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+                thumbTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+                layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 32), 1f)
+                contentDescription = "音频播放进度"
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: android.widget.SeekBar?, p: Int, fromUser: Boolean) { }
+                    override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) { seeking = true }
+                    override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                        seeking = false
+                        val mp = player
+                        val dur = try { mp?.duration ?: 0 } catch (_: Exception) { 0 }
+                        if (mp != null && prepared && dur > 0) {
+                            try { mp.seekTo((seekBar!!.progress * dur / 1000L).toInt()) } catch (_: Exception) { }
+                        }
+                    }
+                })
+            }
+            seekBar = sb
+            prog.addView(sb)
+            timeNow = Ui.text(c, "0:00", 11.5f, Ui.SUB, false, Gravity.CENTER).apply {
+                setPadding(Ui.dp(c, 6), 0, 0, 0)
+            }
+            prog.addView(timeNow)
+            timeTotal = Ui.text(c, " / 0:00", 11.5f, Ui.MUTED, false, Gravity.CENTER)
+            prog.addView(timeTotal)
+            root.addView(prog, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        } else {
+            root.addView(Ui.text(c, "实时音频流 · 无法拖动进度", 12f, Ui.OK, false, Gravity.CENTER).apply {
+                setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 6))
+            })
+        }
+
+        // 状态 / 缓冲 / 提示
+        val st = Ui.text(c, "正在连接广播流…", 12f, Ui.SUB, false, Gravity.CENTER).apply {
+            setPadding(Ui.dp(c, 20), Ui.dp(c, 6), Ui.dp(c, 20), 0)
+            contentDescription = "播放状态。正在连接广播流。"
+        }
+        status = st
+        root.addView(st, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val br = Ui.text(c, "缓冲中   ○○○", 12f, Ui.SUB, true, Gravity.CENTER).apply {
+            visibility = View.GONE
+            setPadding(0, Ui.dp(c, 2), 0, 0)
+        }
+        bufferRow = br
+        root.addView(br)
+        val hb = Ui.text(c, "", 12f, Ui.WARN, false, Gravity.CENTER).apply {
+            visibility = View.GONE
+            background = Ui.shape(c, Ui.hintBg, Ui.STROKE, 10, 1)
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 4)) }
+        }
+        hintBar = hb
+        root.addView(hb)
+
+        // 主控制行：上一首 / 播放暂停 / 下一首
+        val ctrl = Ui.horizontal(c).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 6))
+        }
+        fun roundBtn(sym: String, size: Int, bgColor: Int, stroke: Int, fg: Int, read: String, act: () -> Unit): TextView =
+            Ui.text(c, sym, if (size >= 60) 21f else 18f, fg, true, Gravity.CENTER).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(bgColor)
+                    if (stroke != 0) setStroke(Ui.dp(c, 1), stroke)
+                }
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, size), Ui.dp(c, size)).apply {
+                    setMargins(Ui.dp(c, 14), 0, Ui.dp(c, 14), 0)
+                }
+                isClickable = true; isFocusable = true
+                contentDescription = read
+                setOnClickListener { v -> Motion.pop(v); act() }
+            }
+        ctrl.addView(roundBtn("⏮", 46, Ui.SURFACE2, Ui.STROKE, Ui.TEXT, "上一首", { switchAudioChannel(-1) }))
+        val pb = roundBtn("❚❚", 64, Ui.accentFill, 0, Ui.WHITE, "暂停或继续播放", { togglePlay() })
+        playBtn = pb
+        ctrl.addView(pb)
+        ctrl.addView(roundBtn("⏭", 46, Ui.SURFACE2, Ui.STROKE, Ui.TEXT, "下一首", { switchAudioChannel(1) }))
+        root.addView(ctrl)
+
+        // 倍速 / 定时关闭 / 收藏
+        val sec = Ui.horizontal(c).apply {
+            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 6))
+        }
+        fun smallBtn(label: String, read: String, act: () -> Unit): TextView =
+            V4.btnText(c, label, 12.5f, Ui.TEXT, false).apply {
+                background = Ui.shape(c, Ui.SURFACE2, Ui.STROKE, 10, 1)
+                minHeight = Ui.dp(c, 40)
+                gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true
+                contentDescription = read
+                setOnClickListener { v -> Motion.pop(v); act() }
+            }
+        val sp = smallBtn("倍速 " + speedLabel(), "倍速播放，当前" + speedLabel()) { cycleSpeed() }
+        speedBtn = sp
+        val tm = smallBtn("定时关闭", "定时关闭播放器") { showSleepTimer() }
+        val fav = smallBtn(favLabel(), "收藏或取消收藏本频道") { toggleRadioFav() }
+        favBtn40 = fav
+        listOf(sp, tm, fav).forEachIndexed { i, v ->
+            sec.addView(v, LinearLayout.LayoutParams(0, Ui.dp(c, 40), 1f).apply {
+                setMargins(if (i == 0) 0 else Ui.dp(c, 6), 0, 0, 0)
+            })
+        }
+        root.addView(sec, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        // 接下来
+        root.addView(Ui.section(c, "接下来"), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val card = V4.card(c, 2, 12, 4)
+        val list = if (hasEpg && sched.all.isNotEmpty()) sched.all.take(6)
+        else listOf(
+            "现在" to nowText,
+            "稍后" to "拾闻快讯 · 整点播报",
+            "2027 跨年" to "迈进 2027 · 倒计时特别节目"
+        )
+        list.forEachIndexed { i, (t, n) ->
+            val row = Ui.horizontal(c).apply {
+                setPadding(Ui.dp(c, 12), Ui.dp(c, 11), Ui.dp(c, 12), Ui.dp(c, 11))
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(Ui.text(c, t, 12.5f, if (i == 0) Ui.ACCENT else Ui.MUTED, true).apply {
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 74), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            row.addView(Ui.text(c, n, 14f, Ui.TEXT, i == 0).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            card.addView(row)
+            if (i < list.lastIndex) card.addView(Ui.divider(c))
+        }
+        root.addView(card)
+        return root
+    }
+
+    // ---------- 视频 4.0 ----------
+
+    private fun buildVideo40(c: Context, page: LinearLayout) {
+        val wrap = AspectStage(c).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, stageHeight()
+            )
+            setBackgroundColor(Ui.BLACK)
+        }
+        val tv = TextureView(c).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            contentDescription = "视频播放画面区。当前播放：${name.ifBlank { "视频播放器" }}。"
+        }
+        tv.tag = "video_stage"
+        tv.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val w = r - l; val h = b - t
+            if (w > 0 && h > 0) {
+                try { tv.surfaceTexture?.let { syncBufferSize(it, w, h) } } catch (_: Exception) { }
+            }
+        }
+        texture = tv
+        wrap.addView(tv)
+
+        // 字幕层
+        val sub = Ui.text(c, if (isDemo) "拾闻 4.0 · 本地演示片" else "直播字幕", 13f, Ui.WHITE, true, Gravity.CENTER).apply {
+            background = Ui.shape(c, 0xB3000000.toInt(), 0, 6)
+            setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; bottomMargin = Ui.dp(c, 14) }
+            visibility = View.GONE
+        }
+        subtitleView = sub
+        wrap.addView(sub)
+
+        // 中央播放/暂停浮层（暂停时显示；播放时隐藏不挡画面）
+        val overlay = Ui.text(c, "▶", 24f, Ui.WHITE, true, Gravity.CENTER).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x73000000)
+                setStroke(Ui.dp(c, 1), 0x66FFFFFF)
+            }
+            layoutParams = FrameLayout.LayoutParams(Ui.dp(c, 60), Ui.dp(c, 60)).apply {
+                gravity = Gravity.CENTER
+            }
+            isClickable = true; isFocusable = true
+            contentDescription = "播放或暂停视频"
+            setOnClickListener { v -> Motion.pop(v); togglePlay() }
+        }
+        videoOverlay = overlay
+        playBtn = overlay
+        wrap.addView(overlay)
+        videoWrap = wrap
+        page.addView(wrap)
+
+        val content = Ui.vertical(c).apply {
+            setPadding(0, 0, 0, Ui.dp(c, 24))
+        }
+
+        // 进度条
+        val prog = Ui.horizontal(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), 0)
+        }
+        val sb = android.widget.SeekBar(c).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 32), 1f)
+            contentDescription = "视频播放进度"
+        }
+        seekBar = sb
+        if (isDemo) {
+            sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, p: Int, fromUser: Boolean) { }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) { seeking = true }
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                    seeking = false
+                    val mp = player
+                    val dur = try { mp?.duration ?: 0 } catch (_: Exception) { 0 }
+                    if (mp != null && prepared && dur > 0) {
+                        try { mp.seekTo((seekBar!!.progress * dur / 1000L).toInt()) } catch (_: Exception) { }
+                    }
+                }
+            })
+        } else {
+            sb.isEnabled = false
+            sb.progress = 1000
+        }
+        prog.addView(sb)
+        timeNow = Ui.text(c, if (isDemo) "0:00" else "● 直播中", 11.5f,
+            if (isDemo) Ui.SUB else Ui.OK, isDemo.not(), Gravity.CENTER).apply {
+            setPadding(Ui.dp(c, 6), 0, 0, 0)
+        }
+        prog.addView(timeNow)
+        timeTotal = Ui.text(c, if (isDemo) " / 0:00" else " 实时", 11.5f, Ui.MUTED, false, Gravity.CENTER)
+        prog.addView(timeTotal)
+        content.addView(prog, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        // 高清 / 字幕 / 全屏
+        val tools = Ui.horizontal(c).apply {
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 4))
+        }
+        fun toolBtn(label: String, read: String, act: () -> Unit): TextView =
+            V4.btnText(c, label, 12.5f, Ui.TEXT, false).apply {
+                background = Ui.shape(c, Ui.SURFACE2, Ui.STROKE, 10, 1)
+                minHeight = Ui.dp(c, 40)
+                gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true
+                contentDescription = read
+                setOnClickListener { v -> Motion.pop(v); act() }
+            }
+        val q = toolBtn("高清", "清晰度切换，当前高清") { cycleQuality() }
+        qualityBtn = q
+        val subBtn = toolBtn("字幕", "开关字幕") { toggleSubtitle() }
+        val fs = toolBtn("全屏", "全屏播放。切换到横屏全屏模式") { toggleFullscreen() }
+        listOf(q, subBtn, fs).forEachIndexed { i, v ->
+            tools.addView(v, LinearLayout.LayoutParams(0, Ui.dp(c, 40), 1f).apply {
+                setMargins(if (i == 0) 0 else Ui.dp(c, 8), 0, 0, 0)
+            })
+        }
+        content.addView(tools, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        // 状态 / 缓冲 / 提示
+        val st = Ui.text(c, if (isDemo) "本地演示 · 正在准备播放" else "正在连接视频流…",
+            11.5f, Ui.SUB, false, Gravity.CENTER).apply {
+            setPadding(Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), 0)
+        }
+        status = st
+        content.addView(st, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val br = Ui.text(c, "缓冲中   ○○○", 11.5f, Ui.SUB, true, Gravity.CENTER).apply {
+            visibility = View.GONE
+        }
+        bufferRow = br
+        content.addView(br)
+        val hb = Ui.text(c, "", 12f, Ui.WARN, false, Gravity.CENTER).apply {
+            visibility = View.GONE
+            background = Ui.shape(c, Ui.hintBg, Ui.STROKE, 10, 1)
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), 0) }
+        }
+        hintBar = hb
+        content.addView(hb)
+
+        // 简介
+        content.addView(Ui.section(c, "简介"), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, Ui.dp(c, 8), 0, 0) })
+        val info = V4.card(c, 14, 12, 4)
+        info.addView(Ui.text(c, name.ifBlank { "拾闻 4.0 视频播放器" }, 16f, Ui.TEXT, true))
+        info.addView(Ui.text(c,
+            (if (isDemo) "正在播放 · 本地演示" else "正在播放 · 直播流") + "  ·  拾闻 4.0.3",
+            12f, Ui.ACCENT, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+        info.addView(Ui.text(c, if (isDemo)
+            "内置本地演示片，用于验证 16:9 舞台、进度拖动、字幕层、横屏全屏与暂停续播，不消耗流量、不需要联网。"
+        else
+            "当前正在播放直播流：$url\n若画面加载失败，可在右上角「直播流」菜单里重新检测或用其他应用打开。",
+            13f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(c, 8), 0, 0)
+            setLineSpacing(Ui.dp(c, 4).toFloat(), 1.15f)
+        })
+        content.addView(info)
+
+        // 相关视频
+        content.addView(Ui.section(c, "相关视频"), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, Ui.dp(c, 6), 0, 0) })
+        val rel = V4.card(c, 2, 12, 4)
+        val entries = VideoSources.entries().take(3)
+        entries.forEachIndexed { i, e ->
+            val row = Ui.horizontal(c).apply {
+                setPadding(Ui.dp(c, 10), Ui.dp(c, 9), Ui.dp(c, 10), Ui.dp(c, 9))
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true; isFocusable = true
+                setOnClickListener { v ->
+                    Motion.pop(v)
+                    val j = Intent(this@PlayerActivity, PlayerActivity::class.java)
+                    j.putExtra("url", "demo://video")
+                    j.putExtra("audio", false)
+                    j.putExtra("name", e.title)
+                    j.putExtra("ui_mode", "normal")
+                    startActivity(j)
+                    finish()
+                }
+            }
+            row.addView(Ui.text(c, "▶", 16f, Ui.WHITE, true, Gravity.CENTER).apply {
+                background = Ui.shape(c, Ui.accentFill, 0, 8)
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 78), Ui.dp(c, 48)).apply {
+                    setMargins(0, 0, Ui.dp(c, 10), 0)
+                }
+            })
+            val col = Ui.vertical(c).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(Ui.text(c, e.title, 14f, Ui.TEXT, true))
+            col.addView(Ui.text(c, e.source + " · 本地演示", 11.5f, Ui.SUB).apply {
+                setPadding(0, Ui.dp(c, 4), 0, 0)
+            })
+            row.addView(col)
+            rel.addView(row)
+            if (i < entries.lastIndex) rel.addView(Ui.divider(c))
+        }
+        content.addView(rel)
+
+        val sv = Ui.scroll(c, content)
+        sv.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+        page.addView(sv)
+    }
+
+    // ---------- 4.0 播放器交互辅助 ----------
+
+    private fun speedLabel(): String = when (speedIdx) {
+        0 -> "0.75x"; 2 -> "1.25x"; 3 -> "1.5x"; else -> "1.0x"
+    }
+
+    private fun cycleSpeed() {
+        speedIdx = (speedIdx + 1) % 4
+        val sp = when (speedIdx) { 0 -> 0.75f; 2 -> 1.25f; 3 -> 1.5f; else -> 1.0f }
+        speedBtn?.text = "倍速 " + speedLabel()
+        speedBtn?.contentDescription = "倍速播放，当前" + speedLabel()
+        try {
+            val mp = player
+            if (mp != null && prepared) {
+                @Suppress("DEPRECATION")
+                val params = mp.playbackParams ?: android.media.PlaybackParams()
+                params.speed = sp
+                mp.playbackParams = params
+                if (playing) { try { mp.start() } catch (_: Exception) { } }
+            }
+        } catch (_: Exception) {
+            showHint("当前设备/流不支持变速播放，已记录所选倍速：" + speedLabel())
+        }
+        showHint("播放倍速：" + speedLabel())
+    }
+
+    private fun showSleepTimer() {
+        fun arm(minutes: Int) {
+            timerRun?.let { main.removeCallbacks(it) }
+            timerRun = null
+            if (minutes <= 0) { showHint("已关闭定时停止"); return }
+            val r = Runnable {
+                if (playing) togglePlay()
+                showHint("定时 $minutes 分钟已到，已暂停播放")
+                timerRun = null
+            }
+            timerRun = r
+            main.postDelayed(r, minutes * 60_000L)
+            showHint("将在 $minutes 分钟后自动暂停播放")
+        }
+        ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "定时关闭", listOf(
+            "到点后自动暂停当前播放，不会退出页面。",
+            "已开启：${if (timerRun != null) "有定时任务" else "未设置"}"
+        ), listOf(
+            "15 分钟" to { arm(15) },
+            "30 分钟" to { arm(30) },
+            "60 分钟" to { arm(60) },
+            "关闭定时" to { arm(0) }
+        ))
+    }
+
+    private fun radioKey(): String = channelId.ifBlank { name.ifBlank { "demo-radio" } }
+
+    private fun isRadioFav(): Boolean =
+        Prefs.radioFav().split(",").any { it.trim() == radioKey() }
+
+    private fun favLabel(): String = if (isRadioFav()) "★ 已收藏" else "☆ 收藏"
+
+    private fun toggleRadioFav() {
+        val cur = Prefs.radioFav().split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+        val key = radioKey()
+        if (cur.contains(key)) {
+            cur.remove(key)
+            showHint("已取消收藏该频道")
+        } else {
+            cur.add(key)
+            showHint("已收藏该频道")
+        }
+        Prefs.setRadioFav(cur.joinToString(","))
+        favBtn40?.text = favLabel()
+        favBtn40?.contentDescription = if (isRadioFav()) "已收藏，点击取消收藏" else "收藏本频道"
+    }
+
+    private fun switchAudioChannel(delta: Int) {
+        val list = LiveSources.audio()
+        if (list.size <= 1) {
+            // 单频道或本地演示：上一首回到开头，下一首提示已到末尾
+            val mp = player
+            if (delta < 0 && mp != null && prepared) {
+                try { mp.seekTo(0); if (!playing) { mp.start(); playing = true; updatePlayUi() } } catch (_: Exception) { }
+                showHint("已回到开头")
+            } else showHint("暂时没有更多广播频道")
+            return
+        }
+        val cur = list.indexOfFirst { it.id == channelId || it.name == name }.let { if (it < 0) 0 else it }
+        val next = ((cur + delta) % list.size + list.size) % list.size
+        val ch = list[next]
+        val canLive = NetEnv.current.canPlay && ch.enabled && ch.lanUrl.isNotBlank()
+        val j = Intent(this, PlayerActivity::class.java)
+        j.putExtra("url", if (canLive) ch.lanUrl else "demo://audio")
+        j.putExtra("audio", true)
+        j.putExtra("name", ch.name)
+        j.putExtra("channel_id", ch.id)
+        j.putExtra("ui_mode", "normal")
+        startActivity(j)
+        finish()
+    }
+
+    private fun cycleQuality() {
+        qualityIdx = (qualityIdx + 1) % 3
+        val q = when (qualityIdx) { 0 -> "高清"; 1 -> "超清"; else -> "标清" }
+        qualityBtn?.text = q
+        qualityBtn?.contentDescription = "清晰度切换，当前$q"
+        showHint(if (isDemo) "演示片为单码率；已切换清晰度档位显示为「$q」" else "已选择「$q」档位（以直播源实际码率为准）")
+    }
+
+    private fun toggleSubtitle() {
+        subtitleOn = !subtitleOn
+        subtitleView?.visibility = if (subtitleOn && playing) View.VISIBLE else View.GONE
+        showHint(if (subtitleOn) "字幕已开启" else "字幕已关闭")
+    }
+
+    private fun updatePlayUi() {
+        val p = playBtn ?: return
+        val sym = if (uiMode == "normal") { if (playing) "❚❚" else "▶" } else { if (playing) "暂停" else "继续播放" }
+        Motion.swap(p, sym)
+        p.contentDescription = if (playing) "正在播放。双击暂停。" else "已暂停。双击继续播放。"
+        if (!audio && uiMode == "normal" && p === videoOverlay) {
+            p.visibility = if (playing) View.GONE else View.VISIBLE
+        }
+        subtitleView?.visibility = if (subtitleOn && playing) View.VISIBLE else View.GONE
+        fsPlayBtn?.text = if (playing) "暂停" else "继续播放"
+    }
+
+    private fun formatTime(ms: Int): String {
+        if (ms <= 0) return "0:00"
+        val sec = ms / 1000
+        val m = sec / 60; val s = sec % 60
+        val h = m / 60; val mm = m % 60
+        return if (h > 0) String.format("%d:%02d:%02d", h, mm, s) else String.format("%d:%02d", mm, s)
+    }
+
+    private fun startProgressTicker() {
+        stopProgressTicker()
+        val r = object : Runnable {
+            override fun run() {
+                tickProgress()
+                main.postDelayed(this, 400L)
+            }
+        }
+        progressTick = r
+        main.postDelayed(r, 400L)
+    }
+
+    private fun stopProgressTicker() {
+        progressTick?.let { main.removeCallbacks(it) }
+        progressTick = null
+    }
+
+    private fun tickProgress() {
+        val mp = player ?: return
+        if (!prepared || seeking) return
+        val dur = try { mp.duration } catch (_: Exception) { 0 }
+        val pos = try { mp.currentPosition } catch (_: Exception) { 0 }
+        if (isDemo && dur > 0) {
+            val sb = seekBar
+            if (sb != null) sb.progress = (pos.toLong() * 1000 / dur).toInt().coerceIn(0, 1000)
+            timeNow?.text = formatTime(pos)
+            timeTotal?.text = " / " + formatTime(dur)
+        } else if (!audio) {
+            timeNow?.text = if (playing) "● 直播中" else "已暂停"
+        }
+    }
+
+    /** 本地演示素材：把 assets 复制到 cacheDir 后返回本地绝对路径；直播流原样返回。 */
+    private fun dataSource(): String {
+        if (url.startsWith("demo://") || url.startsWith("local://")) {
+            // 演示素材以 base64 文本随 assets 打包，运行时解码到 cacheDir 后交给 MediaPlayer。
+            val name = if (audio) "demo_audio" else "demo_video"
+            val ext = if (audio) "m4a" else "mp4"
+            val f = java.io.File(cacheDir, "$name.$ext")
+            if (!f.exists() || f.length() < 1024) {
+                val text = assets.open("$name.b64").bufferedReader().use { it.readText() }
+                val bytes = android.util.Base64.decode(text.trim(), android.util.Base64.DEFAULT)
+                val tmp = java.io.File(cacheDir, "$name.tmp")
+                tmp.outputStream().use { it.write(bytes) }
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() }
+            }
+            return f.absolutePath
+        }
+        if (url.startsWith("file://")) return Uri.parse(url).path ?: url
+        return url
+    }
+
+    private fun buildNormalLegacy(): View {
         val c = this as Context
         val page = Ui.vertical(c).apply {
             setBackgroundColor(Ui.pageBg)
@@ -690,8 +1369,7 @@ class PlayerActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, stageHeight()
             ).apply {
                 gravity = Gravity.CENTER
-                setMargins(Ui.dp(this@PlayerActivity, 20), 0,
-                    Ui.dp(this@PlayerActivity, 20), 0)
+                setMargins(0, 0, 0, 0)
             }
             // 退出全屏取消安全边，回到非全屏自己的 20dp 边距
             (wrap as? AspectStage)?.setSafeInset(0)
@@ -983,22 +1661,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun togglePlay() {
-        val p = playBtn ?: return
         val mp = player ?: run {
-            setStatus("还在连接直播流，稍等一下", false)
+            setStatus(if (audio) "还在连接音频，稍等一下" else "还在准备画面，稍等一下", false)
             return
         }
-        if (!prepared) { setStatus("还在连接直播流，稍等一下", false); return }
+        if (!prepared) { setStatus(if (audio) "还在连接音频，稍等一下" else "还在准备画面，稍等一下", false); return }
         if (playing) { mp.pause(); playing = false } else { mp.start(); playing = true }
-        // v3.7：长辈 / 视障按钮用中文，不显示看不懂的 ❚❚ / ▶ 符号
-        val label = if (uiMode == "normal") {
-            if (playing) "❚❚" else "▶"
-        } else {
-            if (playing) "暂停" else "继续播放"
-        }
-        Motion.swap(p, label)
-        p.contentDescription = if (playing)
-            "正在播放。$label。双击暂停。" else "已暂停。$label。双击继续。"
+        updatePlayUi()
         if (playing) Motion.resumeAll(playAnims) else Motion.pauseAll(playAnims)
     }
 
@@ -1104,10 +1773,10 @@ class PlayerActivity : AppCompatActivity() {
 
     /** 非全屏时容器高度 = 可用宽度 ÷ 视频比例，保持原始比例。 */
     private fun stageHeight(): Int {
-        val w = resources.displayMetrics.widthPixels - Ui.dp(this, 40)
+        val w = resources.displayMetrics.widthPixels
         val ratio = if (videoW > 0 && videoH > 0)
             videoW.toFloat() / videoH.toFloat() else 16f / 9f
-        return (w / ratio).toInt().coerceAtLeast(Ui.dp(this, 160))
+        return (w / ratio).toInt().coerceAtLeast(Ui.dp(this, 180))
     }
 
     private fun prepareVideoPlayer() {
@@ -1126,7 +1795,7 @@ class PlayerActivity : AppCompatActivity() {
             )
             // 先绑 Surface 再 prepare，顺序反了就会只解音频不出画面
             mp.setSurface(s)
-            mp.setDataSource(url)
+            mp.setDataSource(dataSource())
             mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             mp.setOnInfoListener { _, what, _ -> onInfo(what) }
             mp.setOnVideoSizeChangedListener { _, w, h ->
@@ -1137,19 +1806,27 @@ class PlayerActivity : AppCompatActivity() {
             mp.setOnPreparedListener { p ->
                 prepared = true
                 videoRendered = false
+                preparedAt = System.currentTimeMillis()
+                try { videoW = p.videoWidth; videoH = p.videoHeight } catch (_: Exception) { }
                 p.start()
                 playing = true
+                updatePlayUi()
+                startProgressTicker()
+                try { timeTotal?.text = " / " + formatTime(p.duration) } catch (_: Exception) { }
                 startPlayMotion()
                 bindAudioFocus()
                 if (buffering) showBuffering(false)
-                else setStatus("视频流 · 正在等待首帧…", false)
+                else setStatus(if (isDemo) "本地演示 · 正在播放" else "视频流 · 正在等待首帧…", false)
                 scheduleRenderWatchdog()
             }
-            mp.setOnErrorListener { _, what, _ ->
+            mp.setOnCompletionListener { finishPlayback() }
+            mp.setOnErrorListener { _, what, extra ->
                 cancelRenderWatchdog()
                 Motion.killAll(bufAnims)
+                playing = false
+                updatePlayUi()
                 setStatus("视频流 · 解码失败（$what），请用其他应用打开", false)
-                showHint("系统解码器返回错误 $what。$codecNote 可点「用其他应用打开」。")
+                showHint("系统解码器返回错误 $what/$extra。$codecNote 可点右上角「直播流」菜单用其他应用打开。")
                 true
             }
             mp.prepareAsync()
@@ -1214,30 +1891,53 @@ class PlayerActivity : AppCompatActivity() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
             )
-            mp.setDataSource(url)
+            mp.setDataSource(dataSource())
             mp.setOnInfoListener { _, what, _ -> onInfo(what) }
             mp.setOnPreparedListener {
                 prepared = true
+                preparedAt = System.currentTimeMillis()
                 if (buffering) showBuffering(false)
-                else setStatus("广播流 · 正在收听", true)
+                else setStatus(if (isDemo) "本地演示 · 正在播放" else "广播流 · 正在收听", true)
+                try { timeTotal?.text = " / " + formatTime(it.duration) } catch (_: Exception) { }
                 startPlayMotion()
                 playing = true
+                updatePlayUi()
+                startProgressTicker()
                 it.start()
                 bindAudioFocus()
             }
-            mp.setOnErrorListener { _, what, _ ->
+            mp.setOnCompletionListener { finishPlayback() }
+            mp.setOnErrorListener { _, what, extra ->
                 Motion.killAll(bufAnims)
+                playing = false
+                updatePlayUi()
                 setStatus("广播流 · 解码失败（$what），请用其他应用打开", false)
+                showHint("无法播放该音频（$what/$extra），可点右上角菜单用其他应用打开。")
                 true
             }
             mp.prepareAsync()
         } catch (_: Exception) {
+            playing = false
+            updatePlayUi()
             setStatus("广播流 · 无法打开流，请用其他应用打开", false)
+            showHint("无法打开该音频地址：" + url)
         }
+    }
+
+    private fun finishPlayback() {
+        playing = false
+        val mp = player
+        if (isDemo && mp != null) {
+            try { mp.seekTo(0) } catch (_: Exception) { }
+        }
+        updatePlayUi()
+        setStatus(if (isDemo) "播放完成 · 可再次播放" else "播放结束", true)
+        Motion.pauseAll(playAnims)
     }
 
     private fun releasePlayer() {
         cancelRenderWatchdog()
+        stopProgressTicker()
         try { player?.reset() } catch (_: Exception) { }
         try { player?.release() } catch (_: Exception) { }
         player = null
@@ -1453,7 +2153,7 @@ class PlayerActivity : AppCompatActivity() {
 
     /** 首次开播时问一次；点过「不再提示」或已答过就不再打扰。 */
     private fun maybeShowBackgroundPrompt() {
-        if (Prefs.bgPromptShown()) return
+        if (isDemo || Prefs.bgPromptShown()) return
         showBackgroundDialog()
     }
 
@@ -1497,6 +2197,9 @@ class PlayerActivity : AppCompatActivity() {
         Motion.killAll(playAnims)
         Motion.killAll(bufAnims)
         cancelRenderWatchdog()
+        stopProgressTicker()
+        timerRun?.let { main.removeCallbacks(it) }
+        timerRun = null
         AudioFocus.release(this)
         if (PlaybackBus.onRemoteStop === remoteStopCb) PlaybackBus.onRemoteStop = null
 
