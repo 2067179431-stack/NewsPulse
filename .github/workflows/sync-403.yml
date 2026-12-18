@@ -1,0 +1,20 @@
+name: sync-403
+on: [push]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and sync 4.0.3 source
+        run: |
+          curl -L --fail -o /tmp/src.zip "https://aka.doubaocdn.com/s/24HpMUKn7C"
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q /tmp/src.zip -d /tmp/src
+          rsync -a --delete --exclude '.git' --exclude '.github' /tmp/src/ ./
+          git config user.name "2067179431-stack"
+          git config user.email "2067179431-stack@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "feat: 拾闻 4.0.3 全量 UI 升级、新闻源扩展与播放器/正文抓取重做"
+          git push
