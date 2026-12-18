@@ -7,13 +7,14 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 
 /**
- * 需要用户做选择的弹窗（后台播放 / 发现新版本）用这一套自绘卡片，
- * 不再用系统 AlertDialog。骨架沿用最初的 notice：彩色标题条 + 正文 +
- * 等宽感的小字，底部补一排按钮。级别只由边框/标题条颜色表达。
+ * 选择类弹窗（后台播放 / 发现新版本 / 二次确认）。
  *
- * 与 NoticeCard（无按钮、自动渐出）分开：这里不自动消失，必须点一下。
+ * 4.0.5 起统一成新版视觉：20dp 圆角卡片、无彩色标题条，
+ * 用左上角一条 4dp 的色条 + 标题表达级别，按钮统一走 V4 的实心/描边。
+ * 内容短就直接看，长了用卡片内滚动。
  */
 object ChoiceCard {
 
@@ -21,10 +22,8 @@ object ChoiceCard {
         a: Activity, level: Int, title: String, lines: List<String>,
         actions: List<Pair<String, () -> Unit>>
     ) {
-        // 有确认键的弹窗必须始终有可关闭的按钮；调用方没给就补一个。
         val realActions: List<Pair<String, () -> Unit>> =
             if (actions.isEmpty()) listOf("知道了" to { }) else actions
-        // v3.5：盲聋触觉模式不渲染任何视觉弹窗，改成震动信号 + 摩斯摘要
         if (ModeUi.tactileOnly()) {
             ModeUi.tactileDialog(a, level, title, lines, realActions.map { it.first })
             return
@@ -32,82 +31,77 @@ object ChoiceCard {
         val c = a as Context
         var overlayRef: FrameLayout? = null
         var hostRef: ViewGroup? = null
-        val (start, end, headColor) = when (level) {
-            SelfCheck.LEVEL_GREEN -> Triple(Ui.GREEN, 0xFF35D07F.toInt(), Ui.GREEN)
-            SelfCheck.LEVEL_BLUE -> Triple(0xFF4A90FF.toInt(), Ui.CYAN, 0xFF4A90FF.toInt())
-            SelfCheck.LEVEL_YELLOW -> Triple(Ui.YELLOW, 0xFFFFB300.toInt(), Ui.YELLOW)
-            SelfCheck.LEVEL_ORANGE -> Triple(Ui.ORANGE, Ui.AMBER, Ui.ORANGE)
-            else -> Triple(Ui.RED, 0xFFFF7043.toInt(), Ui.RED)
+
+        val accent = when (level) {
+            SelfCheck.LEVEL_GREEN -> Ui.OK
+            SelfCheck.LEVEL_BLUE -> Ui.ACCENT
+            SelfCheck.LEVEL_YELLOW -> Ui.WARN
+            SelfCheck.LEVEL_ORANGE -> Ui.ORANGE
+            else -> Ui.DANGER
         }
-        val (card, grad) = Ui.borderedBox(c, Ui.surface, start, end, borderDp = 3)
-        val bodyBox = Ui.boxContent(card)
 
-        bodyBox.addView(Ui.text(c, title, ModeUi.textSize(15f),
-            A11y.onColor(headColor), true).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(headColor)
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+        val card = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(c, Ui.surface, Ui.STROKE, 20, 1)
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 14))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply { setMargins(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0) }
+        }
+
+        val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(android.view.View(c).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 4), Ui.dp(c, 18)).apply {
+                setMargins(0, 0, Ui.dp(c, 10), 0)
+            }
+            background = Ui.shape(c, accent, 0, 2)
         })
+        head.addView(Ui.text(c, title, 17f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        card.addView(head)
 
-        lines.forEach {
-            bodyBox.addView(Ui.text(c, it, ModeUi.textSize(13f), Ui.TEXT).apply {
-                setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), 0)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
+        lines.forEachIndexed { i, line ->
+            card.addView(Ui.text(c, line, 13f, Ui.SUB).apply {
+                setLineSpacing(0f, 1.4f)
+                setPadding(0, if (i == 0) Ui.dp(c, 10) else Ui.dp(c, 5), 0, 0)
             })
         }
-        bodyBox.addView(Ui.horizontal(c).apply {
-            setPadding(Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 8))
-            realActions.forEachIndexed { idx, (label, act) ->
-                addView(Ui.text(c, ModeUi.actionLabel(label), ModeUi.textSize(13f),
-                    Ui.ACCENT, true, Gravity.CENTER).apply {
-                    minimumHeight = ModeUi.buttonHeight(c)
-                    isClickable = true
-                    isFocusable = true
-                    contentDescription = "$label，双击激活。"
-                    background = Ui.rounded(Ui.cardAlt, Ui.DIVIDER, 8, Ui.dp(c, 1))
-                    setPadding(Ui.dp(c, 8), Ui.dp(c, 6), Ui.dp(c, 8), Ui.dp(c, 6))
-                    layoutParams = LinearLayout.LayoutParams(0, ModeUi.buttonHeight(c), 1f).apply {
-                        setMargins(if (idx == 0) 0 else Ui.dp(c, 6), 0, 0, 0)
-                    }
-                    setOnClickListener {
-                        ModeUi.confirmBuzz(a)   // 长辈模式强震动确认
-                        // v3.9：有确认键的弹窗，点按钮也要渐出再移除，不再硬切消失。
-                        val ov = overlayRef
-                        val h = hostRef
-                        if (ov != null && h != null) {
-                            Ui.fadeOut(ov, 240L) {
-                                try { h.removeView(ov) } catch (_: Exception) { }
-                            }
-                        }
-                        act()
-                    }
-                })
+
+        val row = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, Ui.dp(c, 14), 0, 0)
+        }
+        realActions.forEachIndexed { idx, (label, act) ->
+            val primary = idx == realActions.lastIndex
+            val btn: TextView = if (primary) V4.primaryButton(c, ModeUi.actionLabel(label)) { }
+            else V4.outlineButton(c, ModeUi.actionLabel(label)) { }
+            btn.layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply {
+                setMargins(if (idx == 0) 0 else Ui.dp(c, 8), 0, 0, 0)
             }
-        })
+            btn.setOnClickListener {
+                ModeUi.confirmBuzz(a)
+                val ov = overlayRef
+                val h = hostRef
+                if (ov != null && h != null) {
+                    Ui.fadeOut(ov, 200L) { try { h.removeView(ov) } catch (_: Exception) { } }
+                }
+                act()
+            }
+            row.addView(btn)
+        }
+        card.addView(row)
 
         val overlay = FrameLayout(c).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            // v3.8.32：恢复灰色垫底。之前被清成全透明，弹窗浮在页面上没有背板，
-            // 深浅两套都该有一层半透灰把内容压下去。60% 黑，不挡读屏焦点。
             setBackgroundColor(0x99000000.toInt())
-            val inner = FrameLayout.LayoutParams(
-                Ui.dp(c, 320), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-            )
-            inner.setMargins(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0)
-            addView(card, inner)
+            addView(card)
             elevation = 100f
-            // v3.4.3：有确认键的弹窗，点屏幕任意位置不关闭。
-            // isClickable 只用来吞掉穿透点击，避免误触到下面的页面。
             isClickable = true
             isFocusableInTouchMode = true
             setOnKeyListener { _, keyCode, ev ->
@@ -118,10 +112,9 @@ object ChoiceCard {
         overlayRef = overlay
         hostRef = host
         host.addView(overlay)
-        Ui.blinkBorder(card, grad, 1200L)
-        Ui.fadeIn(overlay, 320L)
+        Ui.fadeIn(overlay, 220L)
+        Ui.slideDownIn(card)
         A11y.announce(card, ModeUi.spokenAll(level, title, lines,
-            realActions.map { it.first }) +
-            "必须点下方按钮关闭，点屏幕其它位置不会关闭。")
+            realActions.map { it.first }) + "点下方按钮关闭。")
     }
 }

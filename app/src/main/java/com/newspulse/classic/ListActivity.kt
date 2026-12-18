@@ -77,7 +77,8 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         setContentView(root)
 
         when {
-            kind == "latest" || kind == "breaking" || kind == "domestic" || kind == "world" -> showNewsList()
+            kind == "latest" || kind == "breaking" || kind == "domestic" || kind == "world" ||
+                kind.startsWith("cat:") -> showNewsList()
             kind == "columns" -> showColumns()
             kind == "review2026" -> showReview()
             kind == "keyword" -> showKeywords()
@@ -106,8 +107,9 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
 
     private fun showNewsList() {
         val filters = listOf("最新" to "latest", "突发" to "breaking", "国内" to "domestic", "国外" to "world")
+        val isCat = kind.startsWith("cat:")
         var filterId = when (kind) { "breaking" -> "breaking"; "domestic" -> "domestic"; "world" -> "world"; else -> "latest" }
-        var category = "全部"
+        var category = if (isCat) kind.removePrefix("cat:") else "全部"
         var limit = 12
         var allData: List<Entry> = NewsSources.cached()
         var noteText = if (allData.isEmpty()) "正在加载…" else "本地缓存 ${allData.size} 条"
@@ -155,12 +157,12 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
                 isHorizontalScrollBarEnabled = false
                 addView(row)
             }
-            filterHolder.addView(sc)
+            if (!isCat) filterHolder.addView(sc)
         }
 
         paintCat = {
             catHolder.removeAllViews()
-            if (filterId == "domestic" || filterId == "world") {
+            if (!isCat && (filterId == "domestic" || filterId == "world")) {
                 val cats = listOf("全部") + NewsSources.CATEGORIES
                 catHolder.addView(V4.chipRow(this, cats, category) { picked ->
                     category = picked; limit = 12; paintCat(); paintList()
@@ -172,10 +174,11 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
 
         fun filtered(): List<Entry> {
             val l = allData
-            val base = when (filterId) {
-                "breaking" -> l.filter { it.breaking }
-                "domestic" -> l.filter { it.region == "domestic" && it.source != "拾闻演示源" && it.source != "拾闻" }
-                "world" -> l.filter { it.region == "world" && it.source != "拾闻演示源" && it.source != "拾闻" }
+            val base = when {
+                isCat -> l
+                filterId == "breaking" -> l.filter { it.breaking }
+                filterId == "domestic" -> l.filter { it.region == "domestic" && it.source != "拾闻演示源" && it.source != "拾闻" }
+                filterId == "world" -> l.filter { it.region == "world" && it.source != "拾闻演示源" && it.source != "拾闻" }
                 else -> l.filter { !it.breaking }
             }
             return NewsSources.byCategory(base, category)

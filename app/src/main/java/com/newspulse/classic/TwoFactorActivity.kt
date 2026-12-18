@@ -56,38 +56,44 @@ open class TwoFactorActivity : AppCompatActivity() {
         Ui.applyNight(this)
         val c = this as Context
         val root = Ui.vertical(c).apply {
-            setBackgroundColor(if (black) Ui.BLACK else Ui.WINDOW)
+            setBackgroundColor(if (black) Ui.BLACK else Ui.pageBg)
         }
-        val head = Ui.horizontal(c).apply {
-            setBackgroundColor(if (black) Ui.BLACK else Ui.topBarBg)
-            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-            val back = line(c, "<", 20f, Ui.WHITE).apply {
-                minimumWidth = Ui.dp(c, 88)
-                minimumHeight = Ui.dp(c, 48)
-                gravity = Gravity.CENTER_VERTICAL
-                contentDescription = "返回上一页"
-                setOnClickListener { goBack() }
-            }
-            addView(back)
-            addView(line(c,
-                if (black) "TEST MODE / 2FA BYPASS" else "双重认证 · TOTP",
-                15f, if (black) Ui.WHITE else Ui.WHITE, true).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                gravity = Gravity.CENTER
+        if (black) {
+            // 测试模式黑页保留终端风：这是刻意的调试界面
+            root.addView(Ui.horizontal(c).apply {
+                setBackgroundColor(Ui.BLACK)
+                setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
+                addView(line(c, "<", 20f, Ui.WHITE).apply {
+                    minimumWidth = Ui.dp(c, 88)
+                    minimumHeight = Ui.dp(c, 48)
+                    gravity = Gravity.CENTER_VERTICAL
+                    contentDescription = "返回上一页"
+                    setOnClickListener { goBack() }
+                })
+                addView(line(c, "TEST MODE / 2FA BYPASS", 15f, Ui.WHITE, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    gravity = Gravity.CENTER
+                })
+                addView(View(c).apply {
+                    background = Ui.rounded(Ui.GREEN, 0, 6)
+                    layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 10), Ui.dp(c, 10))
+                })
             })
-            addView(View(c).apply {
-                background = Ui.rounded(if (black) Ui.GREEN else Ui.WHITE, 0, 6)
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 10), Ui.dp(c, 10))
+            root.addView(View(c).apply {
+                setBackgroundColor(Ui.GREEN)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1))
+            })
+        } else {
+            // 4.0.5：正常页统一走新版顶栏，不再有蓝色旧条
+            root.addView(V4.topBar(c, "双重认证", { goBack() }))
+            root.addView(View(c).apply {
+                setBackgroundColor(Ui.STROKE)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1))
             })
         }
-        root.addView(head)
-        root.addView(View(c).apply {
-            setBackgroundColor(if (black) Ui.GREEN else Ui.topBarDark)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 1)
-            )
-        })
-        crumb = line(c, "", 10f, if (black) Ui.GREEN else Ui.SUB).apply {
+        crumb = line(c, "", 10f, if (black) Ui.GREEN else Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -129,7 +135,7 @@ open class TwoFactorActivity : AppCompatActivity() {
             ).apply { setMargins(0, Ui.dp(c, 8), 0, Ui.dp(c, 8)) }
         }
     } else {
-        Ui.card(c, 14)
+        V4.card(c, 14)
     }
 
     private fun action(c: Context, label: String, onClick: () -> Unit): TextView = if (black) {

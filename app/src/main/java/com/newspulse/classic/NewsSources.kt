@@ -261,6 +261,8 @@ object NewsSources {
                     noteFinal = (if (note.isBlank()) "网络不可达" else note) + " · 暂无缓存"
                 }
             }
+            DebugLog.i("SRC", "聚合完成 okFeeds=" + okFeeds.get() + "/" + FEEDS.size +
+                " 条数=" + list.size + " note=" + noteFinal)
             val finalList = list.ifEmpty { memory.ifEmpty { readCache() } }
             main.post {
                 val copy: List<(List<Entry>, String) -> Unit>

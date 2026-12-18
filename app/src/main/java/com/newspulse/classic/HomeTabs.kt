@@ -11,29 +11,53 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * 4.0.4：首页顶部栏目（最多 9 个），首页「精选」与「虚拟」固定开启不可关闭，
- * 其余栏目可由状态行右侧的栏目设置按钮自由开关；全部关闭后仅保留首页与虚拟。
+ * 4.0.5：首页顶部栏目（最多 9 个），按新闻客户端的惯例排：
+ * 「精选 / 虚拟」固定，其余是科技、财经、体育、国际、社会、军事……
+ * 视频、迈进2027、直播、广播、收藏、我的作为功能栏目可选。
  */
 object HomeTabs {
 
-    data class Item(val id: String, val label: String, val locked: Boolean = false, val isNew: Boolean = false)
-
-    const val MAX = 9
-    const val DEFAULT = "featured,virtual,video,2027"
-
-    val ALL: List<Item> = listOf(
-        Item("featured", "精选", locked = true),
-        Item("virtual", "虚拟", locked = true),
-        Item("video", "视频"),
-        Item("2027", "迈进2027", isNew = true),
-        Item("live", "直播"),
-        Item("audio", "广播"),
-        Item("tip", "爆料"),
-        Item("favorite", "收藏"),
-        Item("mine", "我的")
+    data class Item(
+        val id: String,
+        val label: String,
+        val locked: Boolean = false,
+        val isNew: Boolean = false,
+        /** 对应 Entry.category，null 表示不是纯分类栏目。 */
+        val cat: String? = null,
+        val desc: String = ""
     )
 
-    fun label(id: String): String = ALL.firstOrNull { it.id == id }?.label ?: id
+    const val MAX = 9
+    const val DEFAULT = "featured,virtual,tech,finance,sports,world,video,2027"
+
+    val ALL: List<Item> = listOf(
+        Item("featured", "精选", locked = true, desc = "头条、突发与专栏"),
+        Item("virtual", "虚拟", locked = true, desc = "富士世界与开发平台"),
+        Item("tech", "科技", cat = "科技", desc = "AI、芯片、数码与互联网"),
+        Item("finance", "财经", cat = "经济", desc = "股市、消费与产业"),
+        Item("sports", "体育", cat = "体育", desc = "赛事、球队与运动员"),
+        Item("world", "国际", cat = "国际", desc = "全球局势与周边"),
+        Item("society", "社会", cat = "社会", desc = "民生、社区与身边事"),
+        Item("military", "军事", cat = "军事", desc = "国防、装备与演训"),
+        Item("culture", "文化", cat = "文化", desc = "文博、影视与读书"),
+        Item("entertainment", "娱乐", cat = "娱乐", desc = "明星、综艺与票房"),
+        Item("health", "健康", cat = "健康", desc = "医院、药品与养生"),
+        Item("edu", "教育", cat = "教育", desc = "升学、校园与考试"),
+        Item("auto", "汽车", cat = "汽车", desc = "新车、车企与销量"),
+        Item("house", "房产", cat = "房产", desc = "楼市、政策与租房"),
+        Item("law", "法治", cat = "法治", desc = "案件、执法与立法"),
+        Item("traffic", "交通", cat = "交通", desc = "铁路、航班与出行"),
+        Item("video", "视频", desc = "往期节目与视频直播"),
+        Item("2027", "迈进2027", isNew = true, desc = "倒计时、节假日与心愿"),
+        Item("live", "直播", desc = "广播流与视频流总览"),
+        Item("audio", "广播", desc = "只显示广播音频频道"),
+        Item("favorite", "收藏", desc = "我收藏的新闻"),
+        Item("mine", "我的", desc = "账户、收藏与系统设置")
+    )
+
+    fun item(id: String): Item? = ALL.firstOrNull { it.id == id }
+
+    fun label(id: String): String = item(id)?.label ?: id
 
     /** 读取有效栏目列表：永远保证精选、虚拟开启，过滤未知项，最多 9 个。 */
     fun enabled(): MutableList<String> {
@@ -43,9 +67,8 @@ object HomeTabs {
         out.add("featured")
         out.add("virtual")
         raw.forEach { if (it in validIds && it !in out) out.add(it) }
-        // 如果旧配置只有默认或损坏，保持用户原本 4 栏体验
-        if (raw.none { it in validIds && it != "featured" && it != "virtual" } && Prefs.homeTabs().isBlank()) {
-            listOf("video", "2027").forEach { if (it !in out) out.add(it) }
+        if (raw.none { it in validIds } && Prefs.homeTabs().isBlank()) {
+            DEFAULT.split(",").drop(2).forEach { if (it !in out) out.add(it) }
         }
         while (out.size > MAX) out.removeAt(out.size - 1)
         return out
@@ -55,7 +78,9 @@ object HomeTabs {
         val clean = ArrayList<String>()
         clean.add("featured"); clean.add("virtual")
         ALL.forEach { item ->
-            if (item.id != "featured" && item.id != "virtual" && item.id in ids && clean.size < MAX) clean.add(item.id)
+            if (item.id != "featured" && item.id != "virtual" && item.id in ids && clean.size < MAX) {
+                clean.add(item.id)
+            }
         }
         Prefs.setHomeTabs(clean.joinToString(","))
     }
@@ -69,7 +94,8 @@ object HomeTabs {
         val overlay = FrameLayout(c).apply {
             setBackgroundColor(0x99000000.toInt())
             isClickable = true
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         val sheet = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -94,15 +120,14 @@ object HomeTabs {
             setPadding(Ui.dp(c, 9), Ui.dp(c, 5), Ui.dp(c, 9), Ui.dp(c, 5))
         })
         sheet.addView(titleRow)
-        sheet.addView(Ui.text(c, "首页「精选」与「虚拟」固定开启不可关闭；其余栏目可自由开关，最多同时开启 9 个。", 11.5f, Ui.SUB).apply {
-            setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 8))
-        })
+        sheet.addView(Ui.text(c,
+            "按新闻客户端的分类排：科技、财经、体育、国际……最多同时开启 9 个；「精选」与「虚拟」固定不可关。",
+            11.5f, Ui.SUB).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 8)) })
 
         val rowsBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         fun refreshRows() {
             rowsBox.removeAllViews()
-            val countTv = titleRow.findViewWithTag<TextView>("count")
-            countTv?.text = "已开启 ${current.size}/$MAX"
+            titleRow.findViewWithTag<TextView>("count")?.text = "已开启 ${current.size}/$MAX"
             ALL.forEach { item ->
                 val on = current.contains(item.id)
                 val locked = item.locked
@@ -113,23 +138,23 @@ object HomeTabs {
                         if (on) Ui.SURFACE2 else 0x00000000,
                         if (on) Ui.ACCENT else Ui.STROKE, 12, 1)
                     setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10))
-                    minimumHeight = Ui.dp(c, 52)
+                    minimumHeight = Ui.dp(c, 50)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { setMargins(0, Ui.dp(c, 3), 0, Ui.dp(c, 3)) }
                     if (!locked) {
                         isClickable = true; isFocusable = true
+                        contentDescription = item.label + if (on) "，已开启" else "，已关闭"
                         setOnClickListener {
                             if (current.contains(item.id)) {
                                 current.remove(item.id)
                             } else {
                                 if (current.size >= MAX) {
-                                    Dialogs.toast(c, "最多开启 $MAX 个栏目，请先关闭一个")
+                                    Dialogs.toast(c, "最多开启 $MAX 个栏目，请先关一个")
                                     return@setOnClickListener
                                 }
                                 current.add(item.id)
-                                // 保持栏目原始顺序
                                 current.sortBy { id -> ALL.indexOfFirst { it.id == id } }
                             }
                             Motion.pop(this)
@@ -138,13 +163,12 @@ object HomeTabs {
                         }
                     }
                 }
-                val dot = View(c).apply {
+                row.addView(View(c).apply {
                     layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 8), Ui.dp(c, 8)).apply {
                         setMargins(0, 0, Ui.dp(c, 10), 0)
                     }
                     background = Ui.shape(c, if (on) Ui.ACCENT else Ui.MUTED, 0, 4)
-                }
-                row.addView(dot)
+                })
                 val texts = LinearLayout(c).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -165,14 +189,7 @@ object HomeTabs {
                 }
                 texts.addView(labelRow)
                 texts.addView(Ui.text(c,
-                    if (locked) "固定栏目 · 不可关闭"
-                    else if (item.id == "video") "视频直播与往期节目"
-                    else if (item.id == "2027") "倒计时、节假日与愿望清单"
-                    else if (item.id == "live") "广播流与视频流总览"
-                    else if (item.id == "audio") "只显示广播音频频道"
-                    else if (item.id == "tip") "查看与管理我的爆料草稿"
-                    else if (item.id == "favorite") "我收藏的新闻"
-                    else "账户、收藏与系统设置",
+                    if (locked) "固定栏目 · 不可关闭" else item.desc,
                     11f, Ui.MUTED).apply { setPadding(0, Ui.dp(c, 2), 0, 0) })
                 row.addView(texts)
                 row.addView(Ui.text(c, if (locked) "固定" else if (on) "已开启" else "已关闭",
@@ -195,7 +212,7 @@ object HomeTabs {
             addView(rowsBox)
         }
         sheet.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 330)
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 360)
         ))
         val done = V4.primaryButton(c, "完成", {
             dismissPicker(host, overlayRef)

@@ -58,6 +58,8 @@ class PlayerActivity : AppCompatActivity() {
     private var vlcPlayer: VlcMediaPlayer? = null
     private var vlcMedia: Media? = null
     private var usingVlc = false
+    private var onAirBadge: TextView? = null
+    private var onAirAnim: android.animation.ObjectAnimator? = null
     private var vlcVoutListener: IVLCVout.OnNewVideoLayoutListener? = null
     private var texture: TextureView? = null
     private var surface: Surface? = null
@@ -123,6 +125,8 @@ class PlayerActivity : AppCompatActivity() {
         if (stream == "video") audio = false
         if (url.isBlank()) { finish(); return }
         isDemo = url.startsWith("demo://") || url.startsWith("local://")
+        DebugLog.context("播放器/" + (if (audio) "音频" else "视频") + "/" + url)
+        DebugLog.i("PLAY", "打开播放页 name=" + name + " audio=" + audio + " demo=" + isDemo)
         // 非全屏时仍固定竖屏；全屏按钮再切横屏
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         // v3.5：Android 13+ 通知权限，后台播放/媒体控制需要
@@ -179,10 +183,25 @@ class PlayerActivity : AppCompatActivity() {
      * v3.7：长辈 / 视障版点「在本应用打开」不再落到标准播放页。
      * 三套 UI 各自独立构建，只共享底层 MediaPlayer 引擎与状态字段。
      */
-    private fun build(): View = when (uiMode) {
-        "elder" -> buildElderPlayer()
-        "blind" -> buildBlindPlayer()
-        else -> buildNormal()
+    private fun build(): View = try {
+        when (uiMode) {
+            "elder" -> buildElderPlayer()
+            "blind" -> buildBlindPlayer()
+            else -> buildNormal()
+        }
+    } catch (t: Throwable) {
+        // 播放页自己画崩了也不能把整个应用带走：给一张能退出的卡片
+        DebugLog.e("PLAY", "播放页构建失败 url=$url", t)
+        val c = this as Context
+        Ui.vertical(c).apply {
+            setBackgroundColor(Ui.pageBg)
+            setPadding(Ui.dp(c, 20), Ui.dp(c, 60), Ui.dp(c, 20), Ui.dp(c, 20))
+            addView(Ui.text(c, "播放页没能打开", 22f, Ui.TEXT, true))
+            addView(Ui.text(c, (t.message ?: t.javaClass.simpleName), 13f, Ui.SUB).apply {
+                setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 16))
+            })
+            addView(V4.primaryButton(c, "返回") { finish() })
+        }
     }
 
     /** 视频形态在两套模式里各建一份容器，TextureView 自身绝不设背景。 */
@@ -717,6 +736,18 @@ class PlayerActivity : AppCompatActivity() {
             sb.progress = 1000
         }
         prog.addView(sb)
+        // 直播「ON」标记：播放时闪烁，暂停/停止时常亮变灰
+        val air = Ui.text(c, "ON", 9.5f, Ui.WHITE, true, Gravity.CENTER).apply {
+            background = Ui.shape(c, 0xFFE5484D.toInt(), 0, 5)
+            setPadding(Ui.dp(c, 6), Ui.dp(c, 1), Ui.dp(c, 6), Ui.dp(c, 1))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(c, 4), 0, Ui.dp(c, 6), 0) }
+            visibility = if (isDemo) View.GONE else View.VISIBLE
+            contentDescription = "直播信号"
+        }
+        onAirBadge = air
+        prog.addView(air)
         timeNow = Ui.text(c, if (isDemo) "0:00" else "● 直播中", 11.5f,
             if (isDemo) Ui.SUB else Ui.OK, isDemo.not(), Gravity.CENTER).apply {
             setPadding(Ui.dp(c, 6), 0, 0, 0)
@@ -972,6 +1003,28 @@ class PlayerActivity : AppCompatActivity() {
         }
         subtitleView?.visibility = if (subtitleOn && playing) View.VISIBLE else View.GONE
         fsPlayBtn?.text = if (playing) "暂停" else "继续播放"
+
+        // 直播 ON 标记：播放时闪，暂停时停
+        onAirBadge?.let { v ->
+            if (isDemo) {
+                v.visibility = View.GONE
+            } else {
+                v.visibility = View.VISIBLE
+                if (playing) {
+                    if (onAirAnim == null) onAirAnim = Ui.blink(v, 800L)
+                } else {
+                    onAirAnim?.cancel(); onAirAnim = null
+                    v.alpha = 1f
+                }
+            }
+        }
+        liveTag?.let { v ->
+            if (playing) {
+                if (v.tag != "blink_on") { v.tag = "blink_on"; Ui.blink(v, 900L) }
+            } else {
+                v.animate().cancel(); v.alpha = 1f
+            }
+        }
     }
 
     private fun formatTime(ms: Int): String {
@@ -1836,18 +1889,30 @@ class PlayerActivity : AppCompatActivity() {
     /** 4.0.4：优先 libVLC，HLS / RTSP / RTMP / HTTP / 本地文件都走同一套解码。 */
     private fun startVlcVideo(): Boolean {
         val tv = texture ?: return false
+        // 上次用 VLC 播这个地址整机崩溃过：本次直接走系统解码，不再重复踩坑
+        if (url.isNotBlank() && Prefs.raw("np_vlc_bad") == url) {
+            DebugLog.w("PLAY", "VLC 上次在该源崩溃，改用系统解码：$url")
+            showHint("上次这个源用 VLC 播放崩溃过，本次改用系统解码")
+            return false
+        }
         return try {
             releasePlayer()
             if (vlc == null) {
+                // 4.0.5：优先稳定。软件解码几乎不会因为厂商硬解驱动崩，
+                // 卡顿由缓存与丢帧策略兜住；确实需要硬解可在播放页手动切「硬解」。
                 val opts = arrayListOf(
-                    "--network-caching=1200",
-                    "--live-caching=800",
-                    "--file-caching=600",
-                    "--avcodec-hw=any",
+                    "--network-caching=2000",
+                    "--live-caching=1200",
+                    "--file-caching=800",
+                    "--avcodec-hw=none",
+                    "--no-video-title-show",
+                    "--no-osd",
+                    "--no-audio-time-stretch",
                     "--rtsp-tcp",
                     "--http-reconnect",
-                    "--no-drop-late-frames",
-                    "--no-skip-frames"
+                    "--drop-late-frames",
+                    "--no-skip-frames",
+                    "--clock-jitter=0"
                 )
                 vlc = LibVLC(applicationContext, opts)
             }
@@ -1859,7 +1924,7 @@ class PlayerActivity : AppCompatActivity() {
                 Uri.parse(url)
             }
             val media = Media(lib, source)
-            try { media.setHWDecoderEnabled(true, false) } catch (_: Exception) { }
+            try { media.setHWDecoderEnabled(false, false) } catch (_: Exception) { }
             if (!isDemo) {
                 try { media.addOption(":network-caching=1200") } catch (_: Exception) { }
                 try { media.addOption(":live-caching=800") } catch (_: Exception) { }
@@ -1882,6 +1947,8 @@ class PlayerActivity : AppCompatActivity() {
             vlcPlayer = mp
             vlcMedia = media
             usingVlc = true
+            Prefs.putRaw("np_playing", "vlc|" + url)
+            DebugLog.context("播放器/VLC/" + url)
             prepared = false
             playing = false
             videoRendered = false
@@ -1899,6 +1966,12 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun onVlcEvent(ev: VlcMediaPlayer.Event) {
+        try { handleVlcEvent(ev) } catch (t: Throwable) {
+            DebugLog.e("PLAY", "处理 VLC 事件失败 type=" + ev.type, t)
+        }
+    }
+
+    private fun handleVlcEvent(ev: VlcMediaPlayer.Event) {
         when (ev.type) {
             VlcMediaPlayer.Event.Opening -> {
                 if (usingVlc) setStatus(if (isDemo) "VLC · 正在打开本地演示…" else "VLC · 正在打开视频流…", false)
@@ -1923,6 +1996,9 @@ class PlayerActivity : AppCompatActivity() {
             VlcMediaPlayer.Event.Vout -> {
                 if (ev.voutCount > 0 && usingVlc) {
                     videoRendered = true
+                    // 画面已经出来，说明这次 VLC 没崩，撤掉崩溃保护标记
+                    Prefs.putRaw("np_playing", "")
+                    Prefs.putRaw("np_vlc_bad", "")
                     cancelRenderWatchdog()
                     hideHint()
                     setStatus(if (isDemo) "本地演示 · 画面已出" else "视频流 · 画面已出", true)
@@ -1944,14 +2020,26 @@ class PlayerActivity : AppCompatActivity() {
                 playing = false
                 updatePlayUi()
                 setStatus("VLC · 视频流加载失败", false)
+                DebugLog.w("PLAY", "VLC 解码失败 attempt=$retryCount url=$url")
                 val attempt = ++retryCount
-                if (attempt <= 2) {
-                    showHint("VLC 连接失败，正在自动重试（第 $attempt 次）…")
-                    main.postDelayed({
-                        if (!audio && !isFinishing && usingVlc) prepareVideoPlayer()
-                    }, 900L)
-                } else {
-                    showHint("VLC 也无法打开该视频流，请检查内网连接或换源后用其他应用打开。")
+                when (attempt) {
+                    1 -> {
+                        showHint("VLC 播不了这个源，改用系统解码重试…")
+                        main.postDelayed({
+                            if (!audio && !isFinishing) {
+                                releaseVlcPlayback()
+                                usingVlc = false
+                                prepareVideoPlayerSystem()
+                            }
+                        }, 500L)
+                    }
+                    2, 3 -> {
+                        showHint("系统解码也不行，回到 VLC 再试（第 ${attempt - 1} 次）…")
+                        main.postDelayed({
+                            if (!audio && !isFinishing) prepareVideoPlayer()
+                        }, 1200L)
+                    }
+                    else -> showHint("两种解码内核都打不开这个源，请检查内网连接，或点「用其他应用打开」。")
                 }
             }
         }
@@ -2134,6 +2222,7 @@ class PlayerActivity : AppCompatActivity() {
         vlcMedia = null
         vlcVoutListener = null
         usingVlc = false
+        if (Prefs.raw("np_playing").startsWith("vlc|")) Prefs.putRaw("np_playing", "")
     }
 
     private fun releasePlayer() {
@@ -2384,8 +2473,8 @@ class PlayerActivity : AppCompatActivity() {
         // v3.4：开了「音频不中断 / 后台继续收听」就别在切后台时停掉播放。
         // 之前这里只停动画没停播放器，但焦点被别的应用抢走就断，
         // 现在由 AudioFocus 按三档策略接管。
-        if (Prefs.audioKeepAlive()) {
-            // 保持 player 存活；焦点回调负责 duck / 暂停 / 恢复
+        if (audio && Prefs.audioKeepAlive()) {
+            // 只在广播/音频时允许后台继续；视频切后台一律暂停，避免 Surface 被系统回收后 native 崩溃
         } else {
             try {
                 if (playing) {

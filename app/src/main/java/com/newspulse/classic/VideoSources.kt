@@ -1,13 +1,40 @@
 package com.newspulse.classic
 
+import android.os.Handler
+import android.os.Looper
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /**
- * 视频源：属于测试项目，测试模式里可随时添加 / 删除。
- * 只本地保存名称与地址，不真拉流、不播放在线视频；视频页用它们生成节目占位。
+ * 视频源：往期节目来自公开视频 RSS（中新网视频新闻），
+ * 点开时再解析该视频页里的 mp4 地址，交给内置播放器播放。
+ *
+ * 只抓公开页面，不绕过任何登录或付费墙；解析不出来就明确提示，
+ * 绝不会拿占位片冒充真实节目。
  */
 object VideoSources {
+
+    data class Src(val name: String, val url: String)
+
+    /** 公开视频 RSS：目前用中新网视频新闻，后续可在测试模式里加自定义源。 */
+    val FEEDS: List<Pair<String, String>> = listOf(
+        "中新网·视频" to "https://www.chinanews.com.cn/rss/video.xml",
+        "中新网·视频（备用）" to "https://www.chinanews.com.cn/rss/shipin.xml"
+    )
+
+    private val main = Handler(Looper.getMainLooper())
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private const val CACHE_KEY = "v5_video_cache"
+    private const val CACHE_AT = "v5_video_cache_at"
 
     private fun defaults(): List<Src> = listOf(
         Src("历史节目 · 演示源", "local://demo/history"),
@@ -30,7 +57,7 @@ object VideoSources {
 
     fun save(list: List<Src>) {
         val a = JSONArray()
-        list.forEach { a.put(it.toJson()) }
+        list.forEach { a.put(JSONObject().put("name", it.name).put("url", it.url)) }
         Prefs.setVideoSources(a.toString())
     }
 
@@ -43,34 +70,147 @@ object VideoSources {
 
     fun remove(index: Int) {
         val list = ArrayList(all())
-        if (index in list.indices) {
-            list.removeAt(index)
-            save(list)
-        }
+        if (index in list.indices) { list.removeAt(index); save(list) }
     }
 
     fun reset() { Prefs.setVideoSources("[]") }
 
-    /** 视频页「历史节目三排」的条目：每个源生成 3 期占位，不编造真实节目。 */
+    /** 缓存的真实往期节目；没有就返回空。 */
+    fun cached(): List<Entry> {
+        val raw = Prefs.raw(CACHE_KEY)
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val a = JSONArray(raw)
+            (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val link = o.optString("link")
+                if (link.isBlank()) return@mapNotNull null
+                Entry(
+                    id = "vreal:" + link.hashCode(),
+                    title = o.optString("title"),
+                    summary = o.optString("summary"),
+                    source = o.optString("source", "中新网视频"),
+                    date = o.optString("date", ""),
+                    link = link,
+                    imageUrl = o.optString("image", ""),
+                    timestamp = o.optLong("ts", 0L),
+                    category = "视频",
+                    region = "domestic"
+                )
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveCache(list: List<Entry>) {
+        val a = JSONArray()
+        list.take(40).forEach {
+            a.put(JSONObject()
+                .put("title", it.title).put("summary", it.summary)
+                .put("link", it.link).put("source", it.source)
+                .put("date", it.date).put("image", it.imageUrl).put("ts", it.timestamp))
+        }
+        Prefs.putRaw(CACHE_KEY, a.toString())
+        Prefs.putRaw(CACHE_AT, System.currentTimeMillis().toString())
+    }
+
+    fun cacheAgeText(): String {
+        val at = Prefs.raw(CACHE_AT).toLongOrNull() ?: return "未抓取"
+        val min = (System.currentTimeMillis() - at) / 60000L
+        return when {
+            min < 1 -> "刚刚抓取"
+            min < 60 -> "${min} 分钟前抓取"
+            else -> "${min / 60} 小时前抓取"
+        }
+    }
+
+    /** 拉一次真实视频列表；失败保留旧缓存并回报原因。 */
+    fun pull(force: Boolean = false, onDone: (List<Entry>, String) -> Unit) {
+        val old = cached()
+        val at = Prefs.raw(CACHE_AT).toLongOrNull() ?: 0L
+        if (!force && old.isNotEmpty() && System.currentTimeMillis() - at < 30 * 60_000L) {
+            main.post { onDone(old, "本地缓存 · " + cacheAgeText()) }
+            return
+        }
+        Thread {
+            var lastErr = ""
+            for ((name, url) in FEEDS) {
+                try {
+                    val req = Request.Builder().url(url)
+                        .header("User-Agent", NewsSources.UA)
+                        .header("Accept", "application/rss+xml, application/xml, text/xml, */*")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) { lastErr = "$name HTTP ${resp.code}"; return@use }
+                        val xml = resp.body?.string().orEmpty()
+                        val list = NewsSources.parseRss(xml, name, "视频", "domestic")
+                            .filter { it.link.startsWith("http") }
+                        if (list.isEmpty()) { lastErr = "$name 没有解析到条目"; return@use }
+                        saveCache(list)
+                        main.post { onDone(list, "$name · 共 ${list.size} 条") }
+                        return@Thread
+                    }
+                } catch (t: Throwable) {
+                    lastErr = name + " " + (t.message ?: t.javaClass.simpleName)
+                    DebugLog.e("VIDEO", "视频源抓取失败 $url", t)
+                }
+            }
+            main.post {
+                onDone(old, if (old.isEmpty()) "视频源暂时不可用：$lastErr" else "沿用缓存 · $lastErr")
+            }
+        }.start()
+    }
+
+    /** 解析视频页里的 mp4 / m3u8 地址。 */
+    fun resolve(pageUrl: String, onDone: (String?) -> Unit) {
+        if (pageUrl.startsWith("local://") || pageUrl.startsWith("http") && pageUrl.endsWith(".mp4")) {
+            onDone(pageUrl); return
+        }
+        Thread {
+            val found = try {
+                val req = Request.Builder().url(pageUrl)
+                    .header("User-Agent", NewsSources.UA)
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) null else {
+                        val html = resp.body?.string().orEmpty()
+                        extractMedia(html)
+                    }
+                }
+            } catch (t: Throwable) {
+                DebugLog.e("VIDEO", "解析视频页失败 $pageUrl", t)
+                null
+            }
+            main.post { onDone(found) }
+        }.start()
+    }
+
+    private fun extractMedia(html: String): String? {
+        val re = Regex("""https?://[^\s"'<>\\]+?\.(mp4|m3u8)(\?[^\s"'<>\\]*)?""")
+        val all = re.findAll(html).map { it.value.replace("\\/", "/") }.toList()
+        if (all.isEmpty()) return null
+        // 优先 https、优先不带 query 的干净地址
+        return all.firstOrNull { it.startsWith("https") && !it.contains("?") }
+            ?: all.firstOrNull { it.startsWith("https") }
+            ?: all.first()
+    }
+
+    /** 视频页「往期节目」用：真实条目优先，没有才用本地占位。 */
     fun entries(): List<Entry> {
+        val real = cached()
+        if (real.isNotEmpty()) return real.take(12)
         val out = ArrayList<Entry>()
         all().forEachIndexed { si, s ->
-            for (i in 1..3) {
+            for (i in 1..2) {
                 out.add(Entry(
                     id = "vsrc:$si:$i",
                     title = "${s.name} · 第 $i 期",
-                    summary = "视频源测试占位，接入公开节目单后替换",
+                    summary = "视频源占位，接入公开节目单后替换",
                     source = s.name,
                     date = "—",
                     link = s.url
                 ))
             }
         }
-        while (out.size < 9) {
-            val n = out.size + 1
-            out.add(Entry("vsrc:ph:$n", "历史节目 · 第 $n 期",
-                "视频源预留位", "拾闻演示源", "—"))
-        }
-        return out.take(9)
+        return out.take(6)
     }
 }

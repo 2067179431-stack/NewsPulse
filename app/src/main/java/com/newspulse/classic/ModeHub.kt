@@ -421,7 +421,7 @@ private object ElderKit {
                     sp: Float = 18f, hDp: Int = 60, read: String = ""): TextView =
         t(c, label, sp, Ui.WHITE, true, Gravity.CENTER, read = read).apply {
             background = GradientDrawable().apply {
-                setColor(Ui.accentFill); cornerRadius = Ui.dp(c, 12).toFloat()
+                setColor(Ui.accentFill); cornerRadius = Ui.dp(c, 16).toFloat()
             }
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, hDp)
@@ -685,8 +685,14 @@ private object ElderKit {
             val r = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = Ui.dp(c, 64)
-                setPadding(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0)
+                minimumHeight = Ui.dp(c, 68)
+                setPadding(Ui.dp(c, 18), 0, Ui.dp(c, 18), 0)
+                // 4.0.5：长辈页也换成新版圆角卡片，一屏几块，边界清楚好点
+                background = Ui.shape(c, Ui.surface, Ui.STROKE, 16, 1)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(Ui.dp(c, 14), Ui.dp(c, 4), Ui.dp(c, 14), Ui.dp(c, 4)) }
                 isClickable = true; isFocusable = true
                 setOnClickListener { act() }
             }
@@ -701,7 +707,6 @@ private object ElderKit {
             r.addView(t(c, "进入 ›", 22f, Ui.ACCENT, true))
             A11y.tag(r, Talk.settingRow(label, state))
             body.addView(r)
-            body.addView(divider(c))
         }
 
         row("账号与安全", if (Account.isLoggedIn()) "已登录" else "未登录", onAccount)

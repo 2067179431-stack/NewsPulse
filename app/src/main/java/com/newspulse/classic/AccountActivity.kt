@@ -49,6 +49,8 @@ class AccountActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        // 4.0.5：点按钮重绘整页时记住原滚动位置，不再「一点就弹回最上面」
+        val keepY = if (entered) findScroll(findViewById(android.R.id.content))?.scrollY ?: 0 else 0
         val view = when (mode) {
             "info" -> infoPage()
             "login" -> loginPage()
@@ -57,7 +59,25 @@ class AccountActivity : AppCompatActivity() {
         }
         setContentView(view)
         if (!entered) { entered = true; Ui.fadeIn(view, 240L) }
-        else { view.animate().cancel(); view.alpha = 1f }
+        else {
+            view.animate().cancel(); view.alpha = 1f
+            if (keepY > 0) {
+                val sv = findScroll(findViewById(android.R.id.content))
+                sv?.post { sv.scrollTo(0, keepY) }
+            }
+        }
+    }
+
+    /** 找到页面里最外层的 ScrollView，用于还原滚动位置。 */
+    private fun findScroll(v: android.view.View?): android.widget.ScrollView? {
+        if (v is android.widget.ScrollView) return v
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) {
+                val hit = findScroll(v.getChildAt(i))
+                if (hit != null) return hit
+            }
+        }
+        return null
     }
 
     private fun shell(title: String, body: LinearLayout): ScrollView {

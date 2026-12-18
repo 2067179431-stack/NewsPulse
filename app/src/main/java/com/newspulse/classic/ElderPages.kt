@@ -34,7 +34,8 @@ object ElderPages {
         bold: Boolean = false, gravity: Int = Gravity.START,
         line: Float = 1.5f, read: String = ""
     ): TextView = Ui.text(c, s, sp, color, bold, gravity).apply {
-        textSize = sp                 // 精确按规范，不再二次放大
+        // 4.0.5：默认按规范字号，但保留长辈自己调大调小的能力（0.9~1.6 倍）
+        textSize = sp * Prefs.elderFontScale()
         setLineSpacing(0f, line)
         if (read.isNotBlank()) A11y.tag(this, read)
     }
@@ -45,7 +46,7 @@ object ElderPages {
     ): TextView = t(c, label, sp, Ui.WHITE, true, Gravity.CENTER, read = read).apply {
         background = GradientDrawable().apply {
             setColor(Ui.accentFill)
-            cornerRadius = Ui.dp(c, 12).toFloat()
+            cornerRadius = Ui.dp(c, 16).toFloat()
         }
         val lp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, hDp)
@@ -120,7 +121,7 @@ object ElderPages {
                 else -> "订阅"
             }
             val row = Ui.vertical(c).apply {
-                setBackgroundColor(Ui.surface)
+                background = Ui.shape(c, Ui.surface, Ui.STROKE, 16, 1)
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -237,6 +238,23 @@ object ElderPages {
             Row("TTS 朗读", if (Prefs.ttsGlobalEnable()) "开启" else "关闭") {
                 Prefs.setTtsGlobalEnable(!Prefs.ttsGlobalEnable()); h.note("已保存")
             },
+            Row("字号", String.format("%.0f%%", Prefs.elderFontScale() * 100)) {
+                // 0.9 → 1.0 → 1.2 → 1.4 → 1.6 → 0.9 循环，符合「自己能调大调小」
+                val steps = floatArrayOf(0.9f, 1.0f, 1.2f, 1.4f, 1.6f)
+                val cur = Prefs.elderFontScale()
+                val next = steps.firstOrNull { it > cur + 0.01f } ?: steps[0]
+                Prefs.setElderFontScale(next)
+                ElderTts.speak("字号已调整为百分之" + (next * 100).toInt())
+                h.note("字号已调整，返回或重进页面生效")
+            },
+            Row("朗读语速", String.format("%.1f 倍", Prefs.ttsRate())) {
+                val steps = floatArrayOf(0.8f, 1.0f, 1.2f, 1.5f)
+                val cur = Prefs.ttsRate()
+                val next = steps.firstOrNull { it > cur + 0.01f } ?: steps[0]
+                Prefs.setTtsRate(next)
+                ElderTts.speak("语速已调整为 " + String.format("%.1f", next) + " 倍")
+                h.note("朗读语速已调整")
+            },
             Row("动画效果", if (Ui.Anim.enabled) "开" else "关") {
                 Ui.Anim.enabled = !Ui.Anim.enabled
                 Prefs.setAnim(Ui.Anim.enabled); h.note("已保存")
@@ -256,7 +274,7 @@ object ElderPages {
         rows.forEach { r ->
             val row = Ui.horizontal(c).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Ui.surface)
+                background = Ui.shape(c, Ui.surface, Ui.STROKE, 16, 1)
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 64)
                 )

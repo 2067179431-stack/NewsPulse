@@ -68,7 +68,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(line)
-        crumb = mono(c, "测试模式 · v4.0.4", 10.5f, Ui.MUTED).apply {
+        crumb = mono(c, "测试模式 · v4.0.5", 10.5f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -103,7 +103,7 @@ class TestModeActivity : AppCompatActivity() {
             setPadding(Ui.dp(c, 10), 0, 0, 0)
         })
         addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        addView(V4.badge(c, "v4.0.4", Ui.SURFACE2, Ui.ACCENT, 10.5f))
+        addView(V4.badge(c, "v4.0.5", Ui.SURFACE2, Ui.ACCENT, 10.5f))
     }
 
     private fun mono(c: Context, s: String, size: Float, color: Int): TextView =
@@ -128,14 +128,15 @@ class TestModeActivity : AppCompatActivity() {
         "新闻源配置 · 添加/删除", "直播源配置 · 添加/删除",
         "接口预留 / 报错弹窗",
         "发现新版本弹窗", "手动更新（本地资源包）",
-        "远端更新自检", "在线服务与更新流程", "滚动公告预览", "聚合新闻源总览"
+        "远端更新自检", "在线服务与更新流程", "滚动公告预览", "聚合新闻源总览",
+        "下载日志", "查看日志"
     )
 
     /** 4.0：按四大类收口，保留全部 16 个旧测试项，并增加第 17 项「滚动公告预览」。 */
     private val groups = listOf(
         "连接与网络" to listOf(0, 7, 8),
         "内容源" to listOf(1, 2, 9, 10, 17),
-        "客户端" to listOf(3, 4, 11, 16),
+        "客户端" to listOf(3, 4, 11, 16, 18, 19),
         "旧版测试项目" to listOf(5, 6, 12, 13, 14, 15)
     )
 
@@ -904,6 +905,33 @@ class TestModeActivity : AppCompatActivity() {
                     ))
                 }
             }
+            18 -> {
+                subTitle(c, "下载日志")
+                body.addView(mono(c, "中文摘要版给普通排查用；原版 debug 日志带堆栈，给开发定位用。", 11.5f, Ui.MUTED))
+                subMenu(c, body, "导出中文日志到「下载」") {
+                    val path = DebugLog.export(this, false)
+                    setResult(listOf(if (path != null) "已导出：$path" else "导出失败，可在下方直接查看"))
+                }
+                subMenu(c, body, "导出原版 debug 日志到「下载」") {
+                    val path = DebugLog.export(this, true)
+                    setResult(listOf(if (path != null) "已导出：$path" else "导出失败，可在下方直接查看"))
+                }
+                subMenu(c, body, "清空日志") {
+                    DebugLog.clear()
+                    setResult(listOf("日志已清空"))
+                }
+                body.addView(mono(c, "当前日志大小：" + DebugLog.sizeText(), 11.5f, Ui.MUTED))
+            }
+            19 -> {
+                subTitle(c, "查看日志")
+                body.addView(mono(c, "崩溃、播放失败、抓取失败都会记在这里。默认看中文版。", 11.5f, Ui.MUTED))
+                subMenu(c, body, "看中文摘要") {
+                    showLog(false)
+                }
+                subMenu(c, body, "看原版 debug 日志") {
+                    showLog(true)
+                }
+            }
         }
         put(scroll(c, body))
     }
@@ -952,6 +980,42 @@ class TestModeActivity : AppCompatActivity() {
         box.addView(mono(c, "--- 结果 ---", 11f, Ui.GREEN))
         resultView = box
         return box
+    }
+
+
+    /** 日志查看：整页滚动，中文版只留人话，原版保留全部标记与堆栈。 */
+    private fun showLog(raw: Boolean) {
+        level = 3
+        val c = this as Context
+        crumb.text = "ROOT / 客户端 / 日志"
+        val body = Ui.vertical(c).apply {
+            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 18))
+            setBackgroundColor(Ui.pageBg)
+        }
+        body.addView(Ui.horizontal(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(V4.chip(c, "中文摘要", !raw) { showLog(false) })
+            addView(V4.chip(c, "原版 DEBUG", raw) { showLog(true) }.apply {
+                setPadding(Ui.dp(c, 14), Ui.dp(c, 7), Ui.dp(c, 14), Ui.dp(c, 7))
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(c, 34))
+                lp.setMargins(Ui.dp(c, 8), 0, 0, 0)
+                layoutParams = lp
+            })
+            addView(android.view.View(c).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            })
+            addView(mono(c, DebugLog.sizeText(), 11f, Ui.MUTED))
+        })
+        val text = if (raw) DebugLog.read() else DebugLog.readChinese()
+        val tv = mono(c, text, 11.5f, if (Ui.night) 0xFFD1D5DB.toInt() else 0xFF334155.toInt())
+        tv.setTextIsSelectable(true)
+        tv.setLineSpacing(0f, 1.25f)
+        body.addView(tv, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, Ui.dp(c, 10), 0, 0) })
+        put(scroll(c, body))
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {

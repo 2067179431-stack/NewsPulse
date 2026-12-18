@@ -58,7 +58,9 @@ object HomePages {
 
     private val main = Handler(Looper.getMainLooper())
 
-    fun titleFor(kind: String): String = when (kind) {
+    fun titleFor(kind: String): String = when {
+        kind.startsWith("cat:") -> kind.removePrefix("cat:")
+        else -> when (kind) {
         KIND_DOMESTIC -> "国内新闻"
         KIND_WORLD -> "国外新闻"
         KIND_VIRTUAL -> "虚拟"
@@ -68,6 +70,7 @@ object HomePages {
         "latest" -> "最新"
         "breaking" -> "突发"
         else -> "完整列表"
+        }
     }
 
     // ---------- 通用积木 ----------
@@ -136,6 +139,25 @@ object HomePages {
         i.putExtra("channel_id", ch.id)
         i.putExtra("ui_mode", "normal")
         c.startActivity(i)
+    }
+
+    /** 解析视频页里的 mp4 后进播放器；解析不到就明确说，不假装能播。 */
+    private fun playVideoEntry(h: Host, e: Entry) {
+        val c = h.ctx()
+        h.note("正在解析视频地址…")
+        VideoSources.resolve(e.link) { media ->
+            if (media.isNullOrBlank()) {
+                h.note("这个视频页没有解析到可直接播放的地址，可点「用其他应用打开」看网页")
+                return@resolve
+            }
+            val i = Intent(c, PlayerActivity::class.java)
+            i.putExtra("url", media)
+            i.putExtra("name", e.title)
+            i.putExtra("stream", "video")
+            try { c.startActivity(i) } catch (t: Throwable) {
+                h.note("播放器打不开：" + (t.message ?: "未知错误"))
+            }
+        }
     }
 
     private fun playDemo(h: Host, audio: Boolean, name: String) {
@@ -270,6 +292,59 @@ object HomePages {
         return attach(Ui.scroll(c, root), Refresher { onDone -> reload(onDone) })
     }
 
+    // ---------- 首页 · 新闻分类栏目 ----------
+
+    /**
+     * 通用分类栏目页：科技 / 财经 / 体育 / 国际……按 Entry.category 过滤，
+     * 只展示真实抓取到的条目，不编造；分类没内容时明确说明。
+     */
+    fun category(h: Host, tab: HomeTabs.Item): View {
+        val c = h.ctx()
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+
+        val head = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 16), Ui.dp(c, 6))
+        }
+        head.addView(Ui.text(c, tab.label, 24f, Ui.TEXT, true))
+        val count = Ui.text(c, tab.desc, 11.5f, Ui.SUB)
+        head.addView(count)
+        root.addView(head)
+
+        val listBox = Ui.vertical(c)
+        listBox.addView(loading(c))
+        root.addView(listBox)
+
+        val more = V4.outlineButton(c, "查看全部「${tab.label}」", {
+            h.openList("cat:" + (tab.cat ?: tab.label), tab.label)
+        }).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)
+            ).apply { setMargins(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 2)) }
+        }
+        root.addView(more)
+
+        val cat = tab.cat
+        fun apply(list: List<Entry>, note: String) {
+            val sel = if (cat == null) list else list.filter { it.category == cat }
+            fillEntries(c, listBox, sel.take(20), h,
+                "「${tab.label}」暂时没有新内容，下拉刷新试试。")
+            count.text = "${tab.desc} · ${sel.size} 条" + if (note.isNotBlank()) " · $note" else ""
+        }
+
+        val cached = NewsSources.cached()
+        if (cached.isNotEmpty()) apply(cached, "本地缓存")
+
+        val reload: ((() -> Unit) -> Unit) = { onDone ->
+            NewsSources.all(force = true) { list, note ->
+                apply(list, note)
+                onDone()
+            }
+        }
+        reload {}
+        return attach(Ui.scroll(c, root), Refresher { onDone -> reload(onDone) })
+    }
+
     // ---------- 首页 · 虚拟 ----------
 
     fun virtual(h: Host): View {
@@ -324,7 +399,10 @@ object HomePages {
         val listBox = Ui.vertical(c)
         root.addView(listBox)
         val pastBox = Ui.vertical(c)
+        val pastNote = Ui.text(c, "正在获取公开视频源…", 11f, Ui.MUTED)
+        pastNote.setPadding(Ui.dp(c, 16), Ui.dp(c, 2), Ui.dp(c, 16), Ui.dp(c, 4))
         root.addView(Ui.section(c, "往期节目"))
+        root.addView(pastNote)
         root.addView(pastBox)
 
         fun paint() {
@@ -347,15 +425,34 @@ object HomePages {
                 ) { openPlayer(h, ch) })
             }
             pastBox.removeAllViews()
-            VideoSources.entries().take(6).forEach { e ->
-                pastBox.addView(cardRow(c, "▶", Ui.PURPLE, e.title, "视频回顾 · ${e.source}", "播放", Ui.ACCENT) {
-                    playDemo(h, false, e.title)
+            val real = VideoSources.entries()
+            if (real.isEmpty()) {
+                pastBox.addView(Ui.text(c, "往期节目暂时没有抓到，下拉或点「刷新」再试。",
+                    12.5f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18))
                 })
             }
+            real.take(10).forEach { e ->
+                val isReal = e.link.startsWith("http")
+                pastBox.addView(cardRow(c, "▶", Ui.PURPLE, e.title,
+                    (if (isReal) "视频回顾 · " else "占位 · ") + e.source +
+                        (if (e.date.isNotBlank() && e.date != "—") " · ${e.date}" else ""),
+                    if (isReal) "播放" else "占位", if (isReal) Ui.ACCENT else Ui.MUTED
+                ) {
+                    if (!isReal) { h.note("该条目是本地占位，等视频源抓到真实节目后会替换"); return@cardRow }
+                    playVideoEntry(h, e)
+                })
+            }
+            pastNote.text = "往期节目来源：中新网公开视频 RSS · " + VideoSources.cacheAgeText()
         }
         NetEnv.detect(c) { paint() }
         paint()
-        return attach(Ui.scroll(c, root), Refresher { onDone -> NetEnv.detect(c) { paint(); onDone() } })
+        VideoSources.pull(false) { _, _ -> paint() }
+        return attach(Ui.scroll(c, root), Refresher { onDone ->
+            VideoSources.pull(true) { _, _ ->
+                NetEnv.detect(c) { paint(); onDone() }
+            }
+        })
     }
 
     // ---------- 首页 · 广播（仅音频流） ----------
@@ -621,7 +718,7 @@ object HomePages {
                 })
             }
             addView(col)
-            addView(Ui.text(c, "登录 / 注册", 12.5f, Ui.ACCENT, true).apply {
+            addView(Ui.text(c, if (Account.isLoggedIn()) "账户" else "登录 / 注册", 12.5f, Ui.ACCENT, true).apply {
                 background = Ui.shape(c, 0x00000000, Ui.STROKE, 10, 1)
                 setPadding(Ui.dp(c, 10), Ui.dp(c, 7), Ui.dp(c, 10), Ui.dp(c, 7))
                 isClickable = true; isFocusable = true

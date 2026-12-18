@@ -7,6 +7,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        // 4.0.5：先装日志与崩溃记录，后面的初始化即使炸了也能留下证据。
+        DebugLog.install(this)
         // v3.4.1：老版本把盲聋存成独立 flag，可能和 uiMode 不一致。
         // 以 uiMode 为准归一，避免残留 flag 让冷启动永远进黑屏、切不回来。
         val saved = Prefs.uiMode()

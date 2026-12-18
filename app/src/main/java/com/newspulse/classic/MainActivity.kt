@@ -525,13 +525,19 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         "tip" -> HomePages.simpleList(this, HomePages.KIND_TIP)
         "favorite" -> HomePages.favorite(this)
         "mine" -> HomePages.mine(this)
-        else -> HomePages.featured(this)
+        else -> HomeTabs.item(which)?.let { HomePages.category(this, it) } ?: HomePages.featured(this)
     }
 
     private fun switchStrip(id: String) {
         if (!HomeTabs.enabled().contains(id)) return
         strip = id
         paintStripChips()
+        // 读屏与长辈模式都要听得见「切到哪一栏了」
+        val it = HomeTabs.item(id)
+        if (it != null) {
+            A11y.announce(null, "已切换到" + it.label + "栏目" +
+                if (it.desc.isNotBlank()) "，" + it.desc else "")
+        }
         if (page == "home") {
             // 切换到已缓存的其它栏目时强制重建一次，避免沿用上一栏的 SwipeRefresh 状态
             if (shownKey == "home:$id") shownKey = null
@@ -598,6 +604,28 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     }
 
     private fun buildPage(): View {
+        // 单个栏目构建失败不许把整个首页带崩：记日志、给一张能继续用的错误卡
+        return try { buildPageInner() } catch (t: Throwable) {
+            DebugLog.e("PAGE", "构建页面失败 page=$page strip=$strip", t)
+            errorPage(t)
+        }
+    }
+
+    private fun errorPage(t: Throwable): View {
+        val c = this as Context
+        val box = Ui.vertical(c).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 24), Ui.dp(c, 16), Ui.dp(c, 16)) }
+        box.addView(Ui.text(c, "这个栏目刚出了问题", 20f, Ui.TEXT, true))
+        box.addView(Ui.text(c, (t.message ?: t.javaClass.simpleName), 12f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 12))
+        })
+        box.addView(V4.primaryButton(c, "重试") { shownKey = null; openPage(page) })
+        box.addView(V4.outlineButton(c, "回精选") {
+            strip = "featured"; shownKey = null; openPage("home")
+        }.apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        return Ui.scroll(c, box)
+    }
+
+    private fun buildPageInner(): View {
         if (A11y.elderLayout()) {
             return ElderPages.home(this, { e -> openDetail(e) }) { triggerRefresh() }
         }
