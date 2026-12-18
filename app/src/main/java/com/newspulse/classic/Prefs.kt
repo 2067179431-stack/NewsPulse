@@ -455,11 +455,12 @@ object Prefs {
 
     /** 4.0.4 首页顶部栏目开关（逗号分隔的栏目 id；精选与虚拟固定开启）。 */
     fun homeTabs(): String {
-        val oldDefault = "featured,virtual,tech,finance,sports,world,video,2027"
-        val newDefault = "featured,virtual,tech,finance,society,sports,world,video,2027"
+        // 历史版本的默认值，装过旧版但从没动过栏目的，升级时统一换成新顺序
+        val old405 = "featured,virtual,tech,finance,sports,world,video,2027"
+        val old406 = "featured,virtual,tech,finance,society,sports,world,video,2027"
+        val newDefault = "featured,virtual,video,2027,tech,finance,society,sports,world"
         val v = str("v5_home_tabs", newDefault)
-        // 4.0.5 装过、但从没动过栏目的，直接换成 4.0.6 的九栏；动过的尊重原选择
-        if (v == oldDefault) { put("v5_home_tabs", newDefault); return newDefault }
+        if (v == old405 || v == old406) { put("v5_home_tabs", newDefault); return newDefault }
         return v
     }
     fun setHomeTabs(v: String) = put("v5_home_tabs", v)

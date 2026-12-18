@@ -420,8 +420,9 @@ private class Signal3View(c: Context, private val weight: Float) : View(c) {
             p.color = Ui.DANGER
             p.strokeWidth = weight
             p.strokeCap = Paint.Cap.ROUND
-            // 从右上角外侧一点划到左下角外侧一点，整条斜杠完整覆盖三格
-            cv.drawLine(w * 0.96f, h * 0.04f, w * 0.04f, h * 0.96f, p)
+            // 4.0.7：斜杠只比三格各多出一点，右端在最高格上沿之上、左端在最矮格下沿之下，
+            // 整条压在三格中间，不再铺满整枚图标
+            cv.drawLine(w * 0.80f, h * 0.17f, w * 0.10f, h * 0.92f, p)
             p.strokeCap = Paint.Cap.BUTT
         }
     }

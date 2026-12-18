@@ -28,7 +28,7 @@ object HomeTabs {
     )
 
     const val MAX = 9
-    const val DEFAULT = "featured,virtual,tech,finance,sports,world,video,2027"
+    const val DEFAULT = "featured,virtual,video,2027,tech,finance,society,sports,world"
 
     val ALL: List<Item> = listOf(
         Item("featured", "精选", locked = true, desc = "头条、突发与专栏"),

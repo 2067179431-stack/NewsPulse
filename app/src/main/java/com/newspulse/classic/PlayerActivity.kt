@@ -58,6 +58,8 @@ class PlayerActivity : AppCompatActivity() {
     private var vlcPlayer: VlcMediaPlayer? = null
     private var vlcMedia: Media? = null
     private var usingVlc = false
+    /** 4.0.7：系统内核失败次数，用来决定是否切 VLC。 */
+    private var sysFail = 0
     private var onAirBadge: TextView? = null
     private var onAirAnim: android.animation.ObjectAnimator? = null
     private var vlcVoutListener: IVLCVout.OnNewVideoLayoutListener? = null
@@ -1881,10 +1883,26 @@ class PlayerActivity : AppCompatActivity() {
         return (w / ratio).toInt().coerceAtLeast(Ui.dp(this, 180))
     }
 
+    /**
+     * 4.0.7：网络视频改成「系统内核优先、VLC 兜底」。
+     * libVLC 是原生库，一旦在某个流上崩掉，Java 层 catch 不住，整页直接闪退回桌面；
+     * 系统 MediaPlayer 出错只会回调 onError，不会带走进程。HLS 大多数机型也能直接放。
+     */
     private fun prepareVideoPlayer() {
         if (audio || url.isBlank()) return
+        if (isNetworkSource()) {
+            if (prepareVideoPlayerSystem()) return
+            if (startVlcVideo()) return
+            showHint("系统内核和 VLC 都没能启动，请点右上角用其他应用打开。")
+            return
+        }
         if (startVlcVideo()) return
         prepareVideoPlayerSystem()
+    }
+
+    private fun isNetworkSource(): Boolean {
+        val u = url.lowercase()
+        return !isDemo && (u.startsWith("http") || u.startsWith("rtsp") || u.startsWith("rtmp") || u.startsWith("rtp"))
     }
 
     /** 4.0.4：优先 libVLC，HLS / RTSP / RTMP / HTTP / 本地文件都走同一套解码。 */
@@ -2047,9 +2065,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     /** 系统 MediaPlayer 兜底（VLC 内核不可用时，例如缺少当前 ABI 的 so）。 */
-    private fun prepareVideoPlayerSystem() {
+    private fun prepareVideoPlayerSystem(): Boolean {
         val s = surface
-        if (s == null || audio || url.isBlank()) return
+        if (s == null || audio || url.isBlank()) return false
         releasePlayer()
         try {
             val mp = MediaPlayer()
@@ -2092,14 +2110,35 @@ class PlayerActivity : AppCompatActivity() {
                 Motion.killAll(bufAnims)
                 playing = false
                 updatePlayUi()
-                setStatus("视频流 · 解码失败（$what），请用其他应用打开", false)
-                showHint("系统解码器返回错误 $what/$extra。$codecNote 可点右上角「直播流」菜单用其他应用打开。")
+                DebugLog.w("PLAY", "系统内核错误 what=" + what + " extra=" + extra + " url=" + url)
+                if (isNetworkSource() && sysFail == 0) {
+                    sysFail++
+                    setStatus("系统内核解码失败，换 VLC 重试…", false)
+                    showHint("系统解码器报错 $what/$extra，正在换 VLC 内核重试")
+                    main.postDelayed({
+                        if (!audio && !isFinishing) {
+                            runCatching { player?.release() }
+                            player = null
+                            if (!startVlcVideo()) {
+                                setStatus("视频流 · 两个内核都打不开", false)
+                                showHint("系统内核和 VLC 都打不开这个流（$codecNote），可点右上角用其他应用打开。")
+                            }
+                        }
+                    }, 500L)
+                } else {
+                    setStatus("视频流 · 解码失败（$what），请用其他应用打开", false)
+                    showHint("系统解码器返回错误 $what/$extra。$codecNote 可点右上角「直播流」菜单用其他应用打开。")
+                }
                 true
             }
             mp.prepareAsync()
-        } catch (e: Exception) {
-            setStatus("视频流 · 无法打开流，请用其他应用打开", false)
-            showHint("无法打开该直播流：$codecNote")
+            return true
+        } catch (e: Throwable) {
+            DebugLog.e("PLAY", "系统内核启动失败 url=" + url, e)
+            runCatching { player?.release() }
+            player = null
+            setStatus("视频流 · 无法打开流，正在换内核…", false)
+            return false
         }
     }
 
@@ -2108,7 +2147,17 @@ class PlayerActivity : AppCompatActivity() {
         cancelRenderWatchdog()
         val r = Runnable {
             if (!audio && prepared && !videoRendered) {
-                if (retryCount < 2) {
+                if (!usingVlc && isNetworkSource() && sysFail == 0) {
+                    // 系统内核能起播但一直没画面：换 VLC 试一次，别原地重建
+                    sysFail++
+                    setStatus("系统内核没有输出画面，换 VLC 重试…", false)
+                    runCatching { player?.release() }
+                    player = null
+                    if (!startVlcVideo()) {
+                        setStatus("播放器未输出画面", false)
+                        showHint("系统内核没出画面，VLC 也没能启动，可点右上角用其他应用打开。")
+                    }
+                } else if (retryCount < 2) {
                     retryCount++
                     setStatus("画面未出，正在重建解码…", false)
                     prepareVideoPlayer()
@@ -2279,6 +2328,25 @@ class PlayerActivity : AppCompatActivity() {
             " · 当前策略：" + AudioFocus.modeLabel())
     }
 
+    /** 4.0.7：手动换内核，方便确认某个流到底是内核问题还是源问题。 */
+    private fun switchEngine() {
+        if (audio) return
+        cancelRenderWatchdog()
+        retryCount = 0
+        sysFail = 0
+        if (usingVlc) {
+            releaseVlcPlayback()
+            usingVlc = false
+            showHint("已切到系统内核，正在重新打开…")
+            main.postDelayed({ if (!isFinishing) prepareVideoPlayerSystem() }, 200L)
+        } else {
+            runCatching { player?.release() }
+            player = null
+            showHint("已切到 VLC 内核，正在重新打开…")
+            main.postDelayed({ if (!isFinishing) startVlcVideo() }, 200L)
+        }
+    }
+
     /**
      * v3.4.3：⋮ 换成专用自绘 UI（MoreSheet），不再用系统 AlertDialog 的
      * setItems 列表。分三组、56dp 大行、带说明文字、底部「关闭」确认键；
@@ -2321,6 +2389,10 @@ class PlayerActivity : AppCompatActivity() {
             MoreSheet.Group("用其他应用打开", openItems),
             MoreSheet.Group("播放与网络", listOf(
                 MoreSheet.Item("重新检测", "重新检测网络、频道状态与解码") { retryDecode() },
+                MoreSheet.Item(
+                    "换解码内核（当前：" + (if (usingVlc) "VLC" else "系统") + "）",
+                    "系统内核起不来就切 VLC，VLC 闪退过会自动避开该源"
+                ) { switchEngine() },
                 MoreSheet.Item("节目单（EPG）", "查看当前节目与接下来要播的") { showEpgSheet() },
                 MoreSheet.Item("后台播放", "按 Home 或锁屏后是否继续收听") { showBackgroundDialog() },
                 MoreSheet.Item(

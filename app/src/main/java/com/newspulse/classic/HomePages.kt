@@ -419,47 +419,43 @@ object HomePages {
     fun video(h: Host): View {
         val c = h.ctx()
         val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
-        root.addView(Ui.section(c, "历史节目"))
-        val listBox = Ui.vertical(c)
-        root.addView(listBox)
-        val pastBox = Ui.vertical(c)
+
+        root.addView(Ui.section(c, "视频直播"))
+        val liveBox = Ui.vertical(c)
+        root.addView(liveBox)
+
+        root.addView(Ui.section(c, "往期节目"))
+        val chipBox = Ui.vertical(c)
+        root.addView(chipBox)
         val pastNote = Ui.text(c, "正在获取公开视频源…", 11f, Ui.MUTED)
         pastNote.setPadding(Ui.dp(c, 16), Ui.dp(c, 2), Ui.dp(c, 16), Ui.dp(c, 4))
-        root.addView(Ui.section(c, "往期节目"))
         root.addView(pastNote)
+        val pastBox = Ui.vertical(c)
         root.addView(pastBox)
 
-        fun paint() {
-            listBox.removeAllViews()
-            val channels = LiveSources.all().filter { it.enabled && it.name != "暂未接入" }
-            channels.forEach { ch ->
-                val audio = ch.kind == LiveSources.Kind.AUDIO
-                val canLive = NetEnv.current.canPlay && ch.lanUrl.isNotBlank()
-                val sub = if (audio) "广播流 · 内网优先"
-                else when {
-                    ch.lanUrl.contains("auto") -> "视频直播 · HLS 高清测试"
-                    ch.lanUrl.contains("daobo") -> "视频直播 · 多路高清"
-                    else -> "视频直播 · 自定义源"
-                }
-                listBox.addView(cardRow(c, if (audio) "♫" else "▣",
-                    if (audio) Ui.ACCENT else 0xFF22D3EE.toInt(),
-                    ch.name, sub,
-                    rightText = when { !canLive -> "本地演示"; audio -> "直播中"; else -> "测试" },
-                    rightColor = if (canLive) Ui.DANGER else Ui.SUB
-                ) { openPlayer(h, ch) })
-            }
+        var picked = "全部"
+
+        fun catOf(e: Entry): String {
+            val g = try { NewsSources.classify(e.title, "综合") } catch (_: Throwable) { "综合" }
+            return if (g.isBlank() || g == "综合" || g == "视频") "其他" else g
+        }
+
+        fun paintPast(list: List<Entry>) {
             pastBox.removeAllViews()
-            val real = VideoSources.entries()
-            if (real.isEmpty()) {
-                pastBox.addView(Ui.text(c, "往期节目暂时没有抓到，下拉或点「刷新」再试。",
+            val sel = if (picked == "全部") list else list.filter { catOf(it) == picked }
+            if (sel.isEmpty()) {
+                pastBox.addView(Ui.text(c,
+                    if (list.isEmpty()) "往期节目暂时没有抓到，下拉或点「刷新」再试。"
+                    else "「$picked」暂时没有视频，换个分类看看。",
                     12.5f, Ui.SUB, false, Gravity.CENTER).apply {
                     setPadding(Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18))
                 })
             }
-            real.take(10).forEach { e ->
+            sel.take(20).forEach { e ->
                 val isReal = e.link.startsWith("http")
+                val tag = catOf(e)
                 pastBox.addView(cardRow(c, "▶", Ui.PURPLE, e.title,
-                    (if (isReal) "视频回顾 · " else "占位 · ") + e.source +
+                    (if (isReal) "视频回顾 · " else "占位 · ") + e.source + " · " + tag +
                         (if (e.date.isNotBlank() && e.date != "—") " · ${e.date}" else ""),
                     if (isReal) "播放" else "占位", if (isReal) Ui.ACCENT else Ui.MUTED
                 ) {
@@ -467,7 +463,71 @@ object HomePages {
                     playVideoEntry(h, e)
                 })
             }
-            pastNote.text = "往期节目来源：中新网公开视频 RSS · " + VideoSources.cacheAgeText()
+        }
+
+        fun paintChips(list: List<Entry>) {
+            chipBox.removeAllViews()
+            val order = listOf("全部", "时政", "社会", "经济", "科技", "文化", "体育", "国际", "军事", "健康", "教育", "汽车", "其他")
+            val has = list.map { catOf(it) }.toSet()
+            val shown = order.filter { it == "全部" || it == "其他" || it in has }
+            val row = Ui.horizontal(c).apply {
+                setPadding(Ui.dp(c, 12), Ui.dp(c, 2), Ui.dp(c, 12), Ui.dp(c, 4))
+            }
+            shown.forEach { cat ->
+                row.addView(V4.chip(c, cat, cat == picked) {
+                    picked = cat
+                    paintChips(list)
+                    paintPast(list)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(0, 0, Ui.dp(c, 8), 0) }
+                })
+            }
+            chipBox.addView(android.widget.HorizontalScrollView(c).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        }
+
+        fun paint() {
+            try {
+                liveBox.removeAllViews()
+                // 视频页只放视频流，广播频道归「广播」页，别混在一起
+                val channels = LiveSources.all().filter {
+                    it.enabled && it.name != "暂未接入" && it.kind != LiveSources.Kind.AUDIO
+                }
+                if (channels.isEmpty()) {
+                    liveBox.addView(Ui.text(c, "暂时没有视频直播源，可在测试模式 · 直播源配置里添加。",
+                        12.5f, Ui.SUB, false, Gravity.CENTER).apply {
+                        setPadding(Ui.dp(c, 16), Ui.dp(c, 16), Ui.dp(c, 16), Ui.dp(c, 16))
+                    })
+                }
+                channels.forEach { ch ->
+                    val canLive = NetEnv.current.canPlay && ch.lanUrl.isNotBlank()
+                    val sub = when {
+                        ch.lanUrl.contains("auto") -> "视频直播 · HLS 高清测试"
+                        ch.lanUrl.contains("daobo") -> "视频直播 · 多路高清"
+                        else -> "视频直播 · 自定义源"
+                    }
+                    liveBox.addView(cardRow(c, "▣", 0xFF22D3EE.toInt(), ch.name, sub,
+                        rightText = when { !canLive -> "本地演示"; else -> "ON AIR" },
+                        rightColor = if (canLive) Ui.DANGER else Ui.SUB
+                    ) { openPlayer(h, ch) })
+                }
+                val real = VideoSources.entries()
+                paintChips(real)
+                paintPast(real)
+                pastNote.text = "来源：中新网公开视频 RSS · " + VideoSources.cacheAgeText() + " · 点分类可筛选"
+            } catch (t: Throwable) {
+                DebugLog.e("VIDEO", "视频页构建失败", t)
+                pastBox.removeAllViews()
+                pastBox.addView(Ui.text(c, "视频页加载出错：" + (t.message ?: t.javaClass.simpleName),
+                    12.5f, Ui.DANGER, false, Gravity.CENTER).apply {
+                    setPadding(Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 18))
+                })
+            }
         }
         NetEnv.detect(c) { paint() }
         paint()
