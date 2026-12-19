@@ -136,17 +136,23 @@ class PlaybackService : Service() {
             } catch (_: Exception) { false }
         }
 
-        /** v3.8.8：走同一个 ACTION_STOP，确保开关里的「停止」也真关掉声音。 */
+        /**
+         * 4.0.12：停止后台服务不再走 startForegroundService(ACTION_STOP)。
+         * 旧实现在 Android 8+ 上对前台服务发停止广播时没有 startForeground，会触发
+         * ForegroundServiceDidNotStartInTimeException 闪退；而且会误杀刚启动的新音频播放器。
+         * 现在直接停播放器（可选）+ 撤通知 + stopService，不启动新前台服务。
+         */
         fun stop(c: Context, alsoStopPlayer: Boolean = true) {
+            if (alsoStopPlayer) try { PlaybackBus.stop() } catch (_: Exception) { }
             try {
-                val i = Intent(c, PlaybackService::class.java).setAction(ACTION_STOP)
-                    .putExtra("keep_player", !alsoStopPlayer)
-                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i)
-                else c.startService(i)
-            } catch (_: Exception) {
-                try { c.stopService(Intent(c, PlaybackService::class.java)) }
-                catch (_: Exception) { }
-            }
+                Prefs.setBgPlaying(false)
+                Prefs.setBgPlayingPaused(false)
+            } catch (_: Exception) { }
+            try {
+                val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(ID)
+            } catch (_: Exception) { }
+            try { c.stopService(Intent(c, PlaybackService::class.java)) } catch (_: Exception) { }
         }
     }
 }

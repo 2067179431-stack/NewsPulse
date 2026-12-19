@@ -18,6 +18,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
+    <!-- 4.0.12：QR 码反扫相机权限（仅扫码页运行时申请）；NFC 读卡 / 写卡（非必需硬件） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
     <!-- v3.5 后台通知窗：Android 13+ 运行时申请 POST_NOTIFICATIONS -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -95,6 +102,9 @@
 
         <!-- 账号：登录注册、账户信息、头像墙纸、UUID 发行 -->
         <activity android:name=".AccountActivity" android:exported="false" android:screenOrientation="portrait" />
+        <!-- 4.0.12：QR 码反扫 / NFC 读卡写卡（账号继承） -->
+        <activity android:name=".QrScanActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".NfcTransferActivity" android:exported="false" android:screenOrientation="portrait" />
 
         <!-- 双重认证：主菜单在线版 + 测试模式黑色旁路版（两套 UI） -->
         <activity android:name=".TwoFactorActivity" android:exported="false" android:screenOrientation="portrait" />

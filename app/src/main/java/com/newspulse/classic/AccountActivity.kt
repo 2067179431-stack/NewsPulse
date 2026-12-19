@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.nfc.NfcAdapter
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,6 +36,8 @@ class AccountActivity : AppCompatActivity() {
     private var skipNextResumeRender = false
     private var syncing = false
     private var lastServiceKey: String = ""
+    private var registering = false
+    private var busyInherit = false
 
     private val svcListener: (ServiceStatus.Snapshot) -> Unit = { s ->
         if (mode == "info" && !isFinishing && !isDestroyed) {
@@ -45,6 +48,9 @@ class AccountActivity : AppCompatActivity() {
 
     companion object {
         private const val REQ_AVATAR = 2101
+        private const val REQ_QR = 2102
+        private const val REQ_NFC = 2103
+        private const val REQ_NFC_WRITE = 2104
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,6 +91,8 @@ class AccountActivity : AppCompatActivity() {
             "info" -> infoPage()
             "login" -> loginPage()
             "register" -> registerPage()
+            "qr" -> qrPage()
+            "nfc" -> nfcPage()
             else -> gatePage()
         }
         setContentView(view)
@@ -147,10 +155,22 @@ class AccountActivity : AppCompatActivity() {
             setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 8))
         })
         notice.addView(Ui.text(c, "登录标识支持：账号 / 用户名 / UUID", 12f, Ui.BRAND_TEXT))
+        notice.addView(Ui.text(c, "账号密码 4~16 位；QR 码 / NFC 继承后的快捷登录密码为 4~6 位数字。", 12f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(c, 4), 0, 0)
+        })
         body.addView(notice)
 
         body.addView(primary(c, "登录") { mode = "login"; render() })
         body.addView(outline(c, "注册本地账号") { mode = "register"; render() })
+        body.addView(outline(c, "QR 码反扫 · 继承至新设备") {
+            requireOnline("QR 码扫码登录") { mode = "qr"; render() }
+        })
+        body.addView(outline(c, "NFC 读卡登录") {
+            requireOnline("NFC 读卡登录") { startNfcRead() }
+        })
+        body.addView(outline(c, "通行密钥登录（身份验证器）") {
+            requireOnline("通行密钥登录") { startPasskeyLogin() }
+        })
         body.addView(outline(c, "返回") { finish() })
         body.addView(Ui.text(c, SessionText.LOGIN_SUB, 11f, Ui.MUTED, false, Gravity.CENTER).apply {
             setPadding(Ui.dp(c, 16), Ui.dp(c, 8), Ui.dp(c, 16), 0)
@@ -165,11 +185,11 @@ class AccountActivity : AppCompatActivity() {
         val body = Ui.vertical(c)
         val card = V4.card(c, 16)
         card.addView(Ui.text(c, "登录", 19f, Ui.TEXT, true))
-        card.addView(Ui.text(c, "输入本机注册的账号 / 用户名 / UUID 和密码，离线也能登录。", 12f, Ui.SUB).apply {
+        card.addView(Ui.text(c, "输入本机注册的账号 / 用户名 / UUID 和密码（4~16 位），离线也能登录。", 12f, Ui.SUB).apply {
             setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 6))
         })
         val account = edit(c, "账号 / 用户名 / UUID 三选一", InputType.TYPE_CLASS_TEXT)
-        val pass = edit(c, "密码", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val pass = edit(c, "密码（4~16 位）", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         card.addView(account)
         card.addView(pass)
         card.addView(passwordToggle(c, pass))
@@ -186,6 +206,7 @@ class AccountActivity : AppCompatActivity() {
             when {
                 acc.isEmpty() -> err.text = "请输入账号 / 用户名 / UUID"
                 pw.isEmpty() -> err.text = "请输入密码"
+                !Account.passwordValid(pw) -> err.text = "密码请输入4~16位"
                 Account.login(acc, pw) -> {
                     Prefs.setLoggedIn(true)
                     val n = Account.localName().ifBlank { acc }
@@ -209,7 +230,17 @@ class AccountActivity : AppCompatActivity() {
                 else -> err.text = "账号或密码不对"
             }
         })
+        body.addView(outline(c, "4~6 位数字登录密码") { pinLoginDialog() })
         body.addView(outline(c, "注册本地账号") { mode = "register"; render() })
+        body.addView(outline(c, "QR 码反扫登录") {
+            requireOnline("QR 码扫码登录") { mode = "qr"; render() }
+        })
+        body.addView(outline(c, "NFC 读卡登录") {
+            requireOnline("NFC 读卡登录") { startNfcRead() }
+        })
+        body.addView(outline(c, "通行密钥登录（身份验证器）") {
+            requireOnline("通行密钥登录") { startPasskeyLogin() }
+        })
         body.addView(outline(c, "返回") { mode = "gate"; render() })
         if (Prefs.accName().isBlank()) {
             body.addView(Ui.text(c, "本地还没有注册账号，第一次使用请先点「注册本地账号」设置用户名和密码。", 11f, Ui.SUB, false, Gravity.CENTER).apply {
@@ -230,11 +261,11 @@ class AccountActivity : AppCompatActivity() {
         val body = Ui.vertical(c)
         val card = V4.card(c, 16)
         card.addView(Ui.text(c, "注册本地账号", 19f, Ui.TEXT, true))
-        card.addView(Ui.text(c, "设置用户名与密码，立即在本机登录；连上在线服务后自动上传为在线账号。", 12f, Ui.SUB).apply {
+        card.addView(Ui.text(c, "设置用户名与密码（4~16 位），注册完成后走旧版 UUID 发行提示；连上在线服务后自动上传为在线账号。", 12f, Ui.SUB).apply {
             setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 6))
         })
         val name = edit(c, "用户名", InputType.TYPE_CLASS_TEXT)
-        val pass = edit(c, "设置密码", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val pass = edit(c, "设置密码（4~16 位）", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         card.addView(name)
         card.addView(pass)
         card.addView(passwordToggle(c, pass))
@@ -245,28 +276,45 @@ class AccountActivity : AppCompatActivity() {
         body.addView(err)
 
         body.addView(primary(c, "注册并登录") {
+            if (registering) return@primary
             val n = name.text.toString().trim()
             val p = pass.text.toString()
             err.text = ""
-            if (n.isEmpty() || p.isEmpty()) {
-                err.text = "用户名和密码都要填"
-            } else if (!Account.register(n, p)) {
-                err.text = "注册失败，请检查用户名和密码"
-            } else {
-                Account.issueUuid()
-                Prefs.setLoggedIn(true)
-                Prefs.setNick(n)
-                PendingUpload.mark(this@AccountActivity, n)
-                mode = "info"
-                render()
-                UpdateFlow.syncLocalAccount(applicationContext) { ok ->
-                    main.post {
-                        if (ok) {
-                            ServiceStatus.refresh(applicationContext, force = true)
-                            Dialogs.toast(this@AccountActivity, "本地账号已创建并同步到在线服务")
-                            if (mode == "info") render()
-                        } else if (!isFinishing) {
-                            Dialogs.toast(this@AccountActivity, "本地账号已创建，连上在线服务后会自动上传")
+            when {
+                n.isEmpty() || p.isEmpty() -> err.text = "用户名和密码都要填"
+                !Account.passwordValid(p) -> err.text = "密码请输入4~16位"
+                !Account.register(n, p) -> err.text = "注册失败，请检查用户名和密码"
+                else -> {
+                    registering = true
+                    Prefs.setNick(n)
+                    PendingUpload.mark(applicationContext, n)
+                    // 4.0.12：恢复旧版注册流程弹窗（两步 UUID 发行提示，先「发行中」再「已发行完成」）
+                    SelfCheck.notice(this@AccountActivity, SelfCheck.LEVEL_YELLOW,
+                        "账户已注册成功，UUID 正在发行中",
+                        listOf("正在为本地账号生成 UUID，请稍候。"),
+                        SelfCheck.CODE_LOGIN) notice1@{
+                        if (isFinishing || isDestroyed) { registering = false; return@notice1 }
+                        Account.issueUuid()
+                        SelfCheck.notice(this@AccountActivity, SelfCheck.LEVEL_YELLOW,
+                            "UUID 已发行完成",
+                            listOf("UUID 已写入本地账号，可在「我的」页面查看。"),
+                            SelfCheck.CODE_LOGIN) notice2@{
+                            if (isFinishing || isDestroyed) { registering = false; return@notice2 }
+                            registering = false
+                            mode = "info"
+                            render()
+                            UpdateFlow.syncLocalAccount(applicationContext) { ok ->
+                                main.post {
+                                    if (isFinishing || isDestroyed) return@post
+                                    if (ok) {
+                                        ServiceStatus.refresh(applicationContext, force = true)
+                                        Dialogs.toast(this@AccountActivity, "本地账号已创建并同步到在线服务")
+                                        if (mode == "info") render()
+                                    } else {
+                                        Dialogs.toast(this@AccountActivity, "本地账号已创建，连上在线服务后会自动上传")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -442,6 +490,17 @@ class AccountActivity : AppCompatActivity() {
             else -> "未登录 · 连上后自动上传本地账号"
         }
         g2.addView(V4.row(c, "登录至在线服务", onlineRowSub, symbol = "☁", onClick = { syncOnline() }))
+        g2.addView(V4.row(c, "继承至另一部设备",
+            "生成二维码或写入 NFC 卡，让新设备继承此账号", symbol = "⇄", onClick = { openInheritQr() }))
+        g2.addView(V4.row(c, "通行密钥（身份验证器）",
+            if (Prefs.passkeyBound()) "已绑定 · 点此重新绑定" else "未绑定 · 点此绑定通行密钥",
+            symbol = "◎", onClick = {
+                requireOnline("通行密钥绑定") { startPasskeyRegister() }
+            }))
+        g2.addView(V4.row(c, "登录密码（4~6 位数字）",
+            if (Account.hasPin()) "已设置 · 用于 QR / NFC 继承后的快捷登录"
+            else "未设置 · 可设置 4~6 位数字快捷登录密码",
+            symbol = "PIN", onClick = { editPinDialog() }))
         page.addView(g2)
 
         // 退出 / 注销
@@ -472,6 +531,323 @@ class AccountActivity : AppCompatActivity() {
             setPadding(Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 16), 0)
         })
         return shell("账户信息", page)
+    }
+
+    // ---------- 4.0.12：新登录方式 / 账号继承 / 通行密钥 / 4~6 位登录密码 ----------
+
+    private fun onlineNow(): Boolean = ServiceStatus.current.let { it.checked && it.service }
+
+    private fun requireOnline(what: String, action: () -> Unit) {
+        if (onlineNow()) { action(); return }
+        val note = ServiceStatus.current.serviceNote.ifBlank { "尚未检测" }
+        ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "需要先连接在线服务",
+            listOf(
+                "$what 需要使用在线服务。",
+                "当前在线服务器：${Prefs.serverUrl()} · $note",
+                "请确认网络能访问在线服务器，或到「显示与朗读设置 → 在线服务 → 服务器地址」修改地址。"
+            ),
+            listOf(
+                "关闭" to { },
+                "重新检测" to {
+                    Dialogs.toast(this@AccountActivity, "正在重新检测在线服务…")
+                    ServiceStatus.refresh(applicationContext, force = true) { snap ->
+                        main.post {
+                            if (isFinishing || isDestroyed) return@post
+                            if (snap.checked && snap.service) {
+                                Dialogs.toast(this@AccountActivity, "在线服务已连接")
+                                action()
+                            } else {
+                                Dialogs.toast(this@AccountActivity, "仍未连上在线服务，请检查网络或服务器地址")
+                            }
+                        }
+                    }
+                }
+            )
+        )
+    }
+
+    private fun qrPage(): View {
+        val c = this as Context
+        val body = Ui.vertical(c)
+        val card = V4.card(c, 16)
+        card.addView(Ui.text(c, "QR 码反扫登录", 19f, Ui.TEXT, true))
+        card.addView(Ui.text(c,
+            "用本机相机扫描旧设备「账户信息 → 继承至另一部设备」弹出的二维码，即可把旧设备上的账号继承到本机。",
+            12.5f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(c, 8), 0, 0)
+            setLineSpacing(0f, 1.35f)
+        })
+        card.addView(Ui.text(c, "需要连接在线服务；继承成功后可为新设备设置 4~6 位数字登录密码。", 12f, Ui.BRAND_TEXT).apply {
+            setPadding(0, Ui.dp(c, 8), 0, 0)
+        })
+        card.addView(Ui.text(c, "当前在线服务器：${Prefs.serverUrl()}", 11f, Ui.MUTED).apply {
+            setPadding(0, Ui.dp(c, 6), 0, 0)
+        })
+        body.addView(card)
+        body.addView(primary(c, "打开相机扫描二维码") {
+            requireOnline("QR 码扫码登录") { startQrScan() }
+        })
+        body.addView(outline(c, "手动输入继承码") {
+            requireOnline("QR 码扫码登录") {
+                Sheet.show(this@AccountActivity, "手动输入继承码",
+                    listOf("输入旧设备二维码下方的继承码或完整链接。"),
+                    input = true, inputHint = "继承码 / newspulse://inherit?code=…",
+                    actions = listOf(
+                        "验证并继承" to { text ->
+                            val code = DeviceInherit.extractCode(text)
+                            if (code == null) Dialogs.toast(this@AccountActivity, "继承码格式不对")
+                            else redeemInherit(code)
+                        },
+                        "取消" to { }
+                    ))
+            }
+        })
+        body.addView(outline(c, "返回登录") { mode = "login"; render() })
+        return shell("QR 码扫码登录", body)
+    }
+
+    private fun nfcPage(): View {
+        val c = this as Context
+        val body = Ui.vertical(c)
+        val card = V4.card(c, 16)
+        card.addView(Ui.text(c, "NFC 读卡登录", 19f, Ui.TEXT, true))
+        card.addView(Ui.text(c,
+            "将旧设备写入过账号继承信息的 NFC 卡贴近手机背面 NFC 感应区，读卡成功后会把旧账号继承到本机。",
+            12.5f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(c, 8), 0, 0)
+            setLineSpacing(0f, 1.35f)
+        })
+        card.addView(Ui.text(c, "需要连接在线服务；读卡成功后设置 4~6 位数字登录密码。", 12f, Ui.BRAND_TEXT).apply {
+            setPadding(0, Ui.dp(c, 8), 0, 0)
+        })
+        card.addView(Ui.text(c, "当前在线服务器：${Prefs.serverUrl()}", 11f, Ui.MUTED).apply {
+            setPadding(0, Ui.dp(c, 6), 0, 0)
+        })
+        body.addView(card)
+        body.addView(primary(c, "开始读卡") {
+            requireOnline("NFC 读卡登录") { startNfcRead() }
+        })
+        body.addView(outline(c, "返回登录") { mode = "login"; render() })
+        return shell("NFC 读卡登录", body)
+    }
+
+    private fun pinLoginDialog() {
+        if (!Account.hasPin()) {
+            ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "未设置 4~6 位登录密码",
+                listOf("4~6 位数字登录密码用于 QR 码 / NFC 继承账号后的快捷登录，也可以登录后在账户信息页的「登录密码（4~6 位数字）」里设置。"),
+                listOf("知道了" to { }))
+            return
+        }
+        Sheet.show(this@AccountActivity, "4~6 位登录密码",
+            listOf("输入 4~6 位数字登录密码，登录本机已继承的账号。"),
+            input = true, inputHint = "4~6 位数字", mask = true, number = true,
+            actions = listOf(
+                "登录" to { text ->
+                    val pin = text.trim()
+                    if (!Account.pinValid(pin)) {
+                        Dialogs.toast(this@AccountActivity, "请输入4~6位数字登录密码")
+                    } else if (!Account.loginWithPin(pin)) {
+                        Dialogs.toast(this@AccountActivity, "登录密码不对")
+                    } else {
+                        Prefs.setLoggedIn(true)
+                        val n = Account.localName().ifBlank { Prefs.accName() }
+                        PendingUpload.mark(applicationContext, n)
+                        mode = "info"; renderedMode = ""; render()
+                        UpdateFlow.syncLocalAccount(applicationContext) { ok ->
+                            main.post {
+                                if (isFinishing || isDestroyed) return@post
+                                if (ok) ServiceStatus.refresh(applicationContext, force = true)
+                                if (mode == "info") render()
+                            }
+                        }
+                    }
+                },
+                "取消" to { }
+            ))
+    }
+
+    private fun startQrScan() {
+        try {
+            startActivityForResult(Intent(this, QrScanActivity::class.java), REQ_QR)
+        } catch (t: Throwable) {
+            Dialogs.toast(this, "无法打开扫码页：" + (t.message ?: "未知错误"))
+        }
+    }
+
+    private fun startNfcRead() {
+        val ad = try { NfcAdapter.getDefaultAdapter(this) } catch (_: Throwable) { null }
+        if (ad == null) {
+            Dialogs.toast(this, "本机没有 NFC 硬件，无法使用 NFC 读卡登录")
+            return
+        }
+        try {
+            startActivityForResult(Intent(this, NfcTransferActivity::class.java)
+                .putExtra(NfcTransferActivity.EXTRA_ACTION, NfcTransferActivity.ACTION_READ), REQ_NFC)
+        } catch (t: Throwable) {
+            Dialogs.toast(this, "无法打开 NFC 读卡页：" + (t.message ?: "未知错误"))
+        }
+    }
+
+    private fun startNfcWrite(uri: String) {
+        val ad = try { NfcAdapter.getDefaultAdapter(this) } catch (_: Throwable) { null }
+        if (ad == null) {
+            Dialogs.toast(this, "本机没有 NFC 硬件，无法写入 NFC 卡")
+            return
+        }
+        try {
+            startActivityForResult(Intent(this, NfcTransferActivity::class.java)
+                .putExtra(NfcTransferActivity.EXTRA_ACTION, NfcTransferActivity.ACTION_WRITE)
+                .putExtra(NfcTransferActivity.EXTRA_PAYLOAD, uri), REQ_NFC_WRITE)
+        } catch (t: Throwable) {
+            Dialogs.toast(this, "无法打开 NFC 写卡页：" + (t.message ?: "未知错误"))
+        }
+    }
+
+    private fun redeemInherit(code: String) {
+        if (busyInherit) return
+        busyInherit = true
+        val h = ProgressCard.show(this, "正在验证继承信息…",
+            listOf("正在向在线服务确认继承码，并读取旧账号资料。"))
+        OnlineService.redeemInheritCode(applicationContext, code) { r ->
+            main.post {
+                busyInherit = false
+                if (isFinishing || isDestroyed) { h.dismiss(); return@post }
+                if (!r.ok) {
+                    h.finish("账号继承失败", ErrorDialogs.E_LOGIN,
+                        listOf(r.note.ifBlank { "继承码无效、已过期或已被使用。" },
+                            "请在旧设备「账户信息 → 继承至另一部设备」重新生成。",
+                            "两台设备需连接同一个在线服务：${Prefs.serverUrl()}"))
+                    return@post
+                }
+                h.dismiss()
+                DeviceInherit.applyProfile(applicationContext, r)
+                ServiceStatus.refresh(applicationContext, force = true)
+                DeviceInherit.promptSetPin(this@AccountActivity) {
+                    mode = "info"
+                    renderedMode = ""
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun startPasskeyLogin() {
+        val h = ProgressCard.show(this, "正在调用通行密钥…",
+            listOf("请在系统凭据选择器中选择已绑定的通行密钥。", "通行密钥由 Google Play 服务 / 系统身份验证器保存。"))
+        PasskeyHelper.login(this) { r ->
+            main.post {
+                if (isFinishing || isDestroyed) { h.dismiss(); return@post }
+                if (!r.ok) {
+                    h.finish("通行密钥登录失败", ErrorDialogs.E_LOGIN,
+                        listOf(r.note.ifBlank { "当前设备没有可用的通行密钥或验证未通过。" },
+                            "绑定时需在线服务可通过 HTTPS 域名访问，并配置 Digital Asset Links（assetlinks.json）。"))
+                    return@post
+                }
+                h.dismiss()
+                DeviceInherit.applyProfile(applicationContext, r)
+                ServiceStatus.refresh(applicationContext, force = true)
+                if (Account.hasPin()) {
+                    mode = "info"; renderedMode = ""; render()
+                } else {
+                    DeviceInherit.promptSetPin(this@AccountActivity) {
+                        mode = "info"; renderedMode = ""; render()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startPasskeyRegister() {
+        val h = ProgressCard.show(this, "正在绑定通行密钥…",
+            listOf("请在系统凭据管理器中按提示创建通行密钥。", "需要已连接在线服务，并由 Google Play 服务提供通行密钥支持。"))
+        PasskeyHelper.register(this) { ok, msg ->
+            main.post {
+                if (isFinishing || isDestroyed) { h.dismiss(); return@post }
+                if (!ok) {
+                    h.finish("通行密钥绑定失败", ErrorDialogs.E_LOGIN,
+                        listOf(msg,
+                            "请确认在线服务通过 HTTPS 域名访问，并在该域名下提供 /.well-known/assetlinks.json。"))
+                    return@post
+                }
+                h.dismiss()
+                render()
+                ChoiceCard.show(this, SelfCheck.LEVEL_GREEN, "已绑定通行密钥",
+                    listOf("之后在登录页点「通行密钥登录（身份验证器）」即可使用。"),
+                    listOf("知道了" to { }))
+            }
+        }
+    }
+
+    private fun openInheritQr() {
+        requireOnline("继承至另一部设备") {
+            if (Prefs.onlineToken().isBlank()) {
+                val h0 = ProgressCard.show(this, "正在同步在线账号…",
+                    listOf("生成继承码前需要先取得在线账号令牌。"))
+                UpdateFlow.syncLocalAccount(applicationContext) { ok ->
+                    main.post {
+                        if (isFinishing || isDestroyed) { h0.dismiss(); return@post }
+                        h0.dismiss()
+                        if (ok && Prefs.onlineToken().isNotBlank()) createInheritQrNow()
+                        else ChoiceCard.show(this@AccountActivity, SelfCheck.LEVEL_BLUE, "无法生成继承码",
+                            listOf("在线服务未返回有效账号令牌，请先点「重新同步本地资料至在线服务」。"),
+                            listOf("知道了" to { }))
+                    }
+                }
+            } else {
+                createInheritQrNow()
+            }
+        }
+    }
+
+    private fun createInheritQrNow() {
+        val h = ProgressCard.show(this, "正在生成继承二维码…",
+            listOf("正在向在线服务申请一次性继承码。"))
+        OnlineService.createInheritCode(applicationContext) { uri, note ->
+            main.post {
+                if (isFinishing || isDestroyed) { h.dismiss(); return@post }
+                h.dismiss()
+                if (uri.isNullOrBlank()) {
+                    ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "生成继承码失败",
+                        listOf(note.ifBlank { "在线服务未返回继承码，请稍后重试。" }),
+                        listOf("知道了" to { }))
+                } else {
+                    val code = DeviceInherit.extractCode(uri) ?: ""
+                    InheritQrCard.show(this, uri, code,
+                        onRefresh = { openInheritQr() },
+                        onWriteNfc = { startNfcWrite(uri) })
+                }
+            }
+        }
+    }
+
+    private fun editPinDialog() {
+        Sheet.show(this@AccountActivity, "登录密码（4~6 位数字）",
+            listOf("只支持 4~6 位数字，用于通过 QR 码 / NFC 继承账号后的快捷登录。",
+                "留空并点「保存」可清除已设置的登录密码。"),
+            input = true,
+            inputHint = if (Account.hasPin()) "已设置，输入新密码可修改" else "4~6 位数字",
+            mask = true, number = true,
+            actions = listOf(
+                "保存" to { text ->
+                    val pin = text.trim()
+                    if (pin.isNotEmpty() && !Account.pinValid(pin)) {
+                        Dialogs.toast(this@AccountActivity, "登录密码只支持4~6位数字，请重新设置")
+                    } else {
+                        Account.setPin(pin)
+                        render()
+                        Dialogs.toast(this@AccountActivity, if (pin.isBlank()) "已清除登录密码" else "已设置 4~6 位登录密码")
+                    }
+                },
+                "取消" to { }
+            ))
+    }
+
+    override fun onBackPressed() {
+        when (mode) {
+            "login", "register" -> { mode = "gate"; render() }
+            "qr", "nfc" -> { mode = "login"; render() }
+            else -> super.onBackPressed()
+        }
     }
 
     private fun renameAccountNo() {
@@ -540,9 +916,26 @@ class AccountActivity : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != Activity.RESULT_OK) return
+        if (requestCode == REQ_QR) {
+            if (resultCode == Activity.RESULT_OK) {
+                val code = data?.getStringExtra(QrScanActivity.EXTRA_QR).orEmpty()
+                if (code.isNotBlank()) redeemInherit(code)
+            }
+            return
+        }
+        if (requestCode == REQ_NFC) {
+            if (resultCode == Activity.RESULT_OK) {
+                val code = data?.getStringExtra(NfcTransferActivity.EXTRA_CODE).orEmpty()
+                if (code.isNotBlank()) redeemInherit(code)
+            }
+            return
+        }
+        if (requestCode == REQ_NFC_WRITE) {
+            if (resultCode == Activity.RESULT_OK) Dialogs.toast(this, "继承信息已写入 NFC 卡")
+            return
+        }
+        if (requestCode != REQ_AVATAR || resultCode != Activity.RESULT_OK) return
         val uri = data?.data ?: return
-        if (requestCode != REQ_AVATAR) return
         val ok = Account.saveAvatarFromUri(this, uri)
         Dialogs.toast(this, if (ok) "头像已更换，随时可以再换" else "图片读取失败")
         if (ok) render()

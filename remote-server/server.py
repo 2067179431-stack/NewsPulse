@@ -26,10 +26,13 @@ v2 新增：
 面板是「服务状态 + 发布管理」，不是路由器那种网络配置面板；
 但带一块链路视图（来源 IP / UA / 路径 / 状态），用来回答「现在谁连着、连的是哪一路」。
 """
+import base64
 import hashlib
 import hmac
 import json
 import os
+import re
+import secrets
 import shutil
 import time
 import zipfile
@@ -45,6 +48,8 @@ DRAFT = os.path.join(DATA, "draft.json")
 ACCOUNTS = os.path.join(DATA, "accounts.json")
 UPD_META = os.path.join(DATA, "update_meta.json")
 RENAME_LOG = os.path.join(DATA, "rename_log.json")
+QR_CODES = os.path.join(DATA, "qr_codes.json")
+PASSKEYS = os.path.join(DATA, "passkeys.json")
 ADMIN_HTML = os.path.join(ROOT, "admin.html")
 # 兜底：Compose 旧副本只挂了 server.py + data，没挂 admin.html 时，
 # 把同一份 html 放进 data/ 也能出面板，用户只需重启容器、不必 recreate。
@@ -133,6 +138,290 @@ if not os.path.exists(ACCOUNTS):
     save(ACCOUNTS, {})
 if not os.path.exists(UPD_META):
     save(UPD_META, update_meta())
+if not os.path.exists(QR_CODES):
+    save(QR_CODES, {"codes": {}})
+if not os.path.exists(PASSKEYS):
+    save(PASSKEYS, {"creds": {}, "pending_reg": {}, "pending_login": {}})
+
+
+# ================= 4.0.12：账号继承（QR / NFC）与通行密钥（WebAuthn） =================
+
+RP_ID_FALLBACK = "fuxinnas.sytes.net"
+CERT_SHA256 = "3F:89:FC:20:81:42:47:5F:6D:57:13:67:FD:14:7F:44:6A:D0:AB:73:03:90:6F:E9:F1:4D:A5:30:84:32:44:75"
+
+
+def b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+
+def unb64u(s):
+    t = str(s or "").strip()
+    t += "=" * ((4 - len(t) % 4) % 4)
+    return base64.urlsafe_b64decode(t.encode("ascii"))
+
+
+def rp_id(host_header=""):
+    env = os.environ.get("NP_RP_ID", "").strip().lower()
+    if env:
+        return env
+    h = (host_header or "").split(":")[0].strip().lower()
+    if h and h not in ("localhost", "127.0.0.1") and not re.match(r"^\d+\.\d+\.\d+\.\d+$", h):
+        return h
+    return RP_ID_FALLBACK
+
+
+def qr_codes():
+    return load(QR_CODES, {"codes": {}})
+
+
+def passkeys():
+    d = load(PASSKEYS, {})
+    if not isinstance(d, dict):
+        d = {}
+    d.setdefault("creds", {})
+    d.setdefault("pending_reg", {})
+    d.setdefault("pending_login", {})
+    return d
+
+
+def passkey_count(name):
+    return sum(1 for c in passkeys()["creds"].values() if c.get("account") == name)
+
+
+def profile_payload(name, rec):
+    return {
+        "ok": True,
+        "account": name,
+        "token": rec.get("token", ""),
+        "uuid": rec.get("uuid", ""),
+        "nickname": rec.get("nickname", "") or name,
+        "account_no": rec.get("account_no", ""),
+        "signature": rec.get("signature", ""),
+        "avatar_preset": int(rec.get("avatar_preset", 0) or 0),
+        "password_hash": rec.get("password_hash", ""),
+        "passkey_count": passkey_count(name),
+    }
+
+
+def new_account_token(name, uuid):
+    raw = (name + "|" + (uuid or "") + "|" + str(int(time.time() // 3600)) + "|" + secrets.token_hex(4)).encode()
+    return hmac.new(KEY, raw, hashlib.sha256).hexdigest()
+
+
+# ---- 最小 CBOR 解码（WebAuthn attestationObject / COSE key，纯标准库） ----
+def cbor_decode(data, pos=0):
+    if pos >= len(data):
+        raise ValueError("cbor eof")
+    ib = data[pos]; pos += 1
+    mt = ib >> 5
+    ai = ib & 31
+    if ai < 24:
+        val = ai
+    elif ai == 24:
+        val = data[pos]; pos += 1
+    elif ai == 25:
+        val = int.from_bytes(data[pos:pos + 2], "big"); pos += 2
+    elif ai == 26:
+        val = int.from_bytes(data[pos:pos + 4], "big"); pos += 4
+    elif ai == 27:
+        val = int.from_bytes(data[pos:pos + 8], "big"); pos += 8
+    elif ai == 31:
+        val = None
+    else:
+        raise ValueError("cbor bad ai")
+    if mt == 0:
+        return val, pos
+    if mt == 1:
+        return -1 - val, pos
+    if mt == 2:
+        if val is None:
+            chunks = []
+            while True:
+                if data[pos] == 0xFF:
+                    pos += 1; break
+                n, pos = cbor_decode(data, pos)
+                chunks.append(n)
+            return b"".join(chunks), pos
+        return bytes(data[pos:pos + val]), pos + val
+    if mt == 3:
+        if val is None:
+            chunks = []
+            while True:
+                if data[pos] == 0xFF:
+                    pos += 1; break
+                n, pos = cbor_decode(data, pos)
+                chunks.append(n)
+            return "".join(chunks), pos
+        return data[pos:pos + val].decode("utf-8", "replace"), pos + val
+    if mt == 4:
+        out = []
+        if val is None:
+            while data[pos] != 0xFF:
+                v, pos = cbor_decode(data, pos); out.append(v)
+            return out, pos + 1
+        for _ in range(val):
+            v, pos = cbor_decode(data, pos); out.append(v)
+        return out, pos
+    if mt == 5:
+        out = {}
+        if val is None:
+            while data[pos] != 0xFF:
+                k, pos = cbor_decode(data, pos)
+                v, pos = cbor_decode(data, pos)
+                out[k] = v
+            return out, pos + 1
+        for _ in range(val):
+            k, pos = cbor_decode(data, pos)
+            v, pos = cbor_decode(data, pos)
+            out[k] = v
+        return out, pos
+    if mt == 6:
+        return cbor_decode(data, pos)
+    if mt == 7:
+        if val == 20:
+            return False, pos
+        if val == 21:
+            return True, pos
+        if val == 22:
+            return None, pos
+        return val, pos
+    raise ValueError("cbor unsupported")
+
+
+# ---- 纯 Python P-256 ECDSA 验签（不依赖 cryptography / openssl） ----
+P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+P256_A = P256_P - 3
+P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+P256_G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+          0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+
+def _pt_add(p, q):
+    if p is None:
+        return q
+    if q is None:
+        return p
+    x1, y1 = p
+    x2, y2 = q
+    if x1 == x2:
+        if (y1 + y2) % P256_P == 0:
+            return None
+        lam = (3 * x1 * x1 + P256_A) * pow(2 * y1, -1, P256_P) % P256_P
+    else:
+        lam = (y2 - y1) * pow((x2 - x1) % P256_P, -1, P256_P) % P256_P
+    x3 = (lam * lam - x1 - x2) % P256_P
+    y3 = (lam * (x1 - x3) - y1) % P256_P
+    return (x3, y3)
+
+
+def _pt_mul(k, p):
+    r = None
+    add = p
+    while k > 0:
+        if k & 1:
+            r = _pt_add(r, add)
+        add = _pt_add(add, add)
+        k >>= 1
+    return r
+
+
+def _read_der_len(sig, pos):
+    if pos >= len(sig):
+        raise ValueError("der eof")
+    n = sig[pos]; pos += 1
+    if n & 0x80:
+        k = n & 0x7f
+        if k <= 0 or pos + k > len(sig):
+            raise ValueError("der len")
+        n = int.from_bytes(sig[pos:pos + k], "big"); pos += k
+    return n, pos
+
+
+def _der_rs(sig):
+    if len(sig) < 8 or sig[0] != 0x30:
+        raise ValueError("der seq")
+    _, pos = _read_der_len(sig, 1)
+    if sig[pos] != 0x02:
+        raise ValueError("der r")
+    rn, pos = _read_der_len(sig, pos + 1)
+    r = int.from_bytes(sig[pos:pos + rn], "big"); pos += rn
+    if sig[pos] != 0x02:
+        raise ValueError("der s")
+    sn, pos = _read_der_len(sig, pos + 1)
+    s = int.from_bytes(sig[pos:pos + sn], "big")
+    return r, s
+
+
+def ecdsa_verify_p256(pub_x, pub_y, msg, der_sig):
+    try:
+        z = int.from_bytes(hashlib.sha256(msg).digest(), "big")
+        r, s = _der_rs(der_sig)
+        if not (1 <= r < P256_N and 1 <= s < P256_N):
+            return False
+        w = pow(s, -1, P256_N)
+        u1 = z * w % P256_N
+        u2 = r * w % P256_N
+        pt = _pt_add(_pt_mul(u1, P256_G), _pt_mul(u2, (pub_x, pub_y)))
+        return pt is not None and pt[0] % P256_N == r
+    except Exception:
+        return False
+
+
+def credential_obj(v):
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, str):
+        return json.loads(v)
+    raise ValueError("credential missing")
+
+
+def verify_attestation(cred, challenge, rp):
+    resp = cred.get("response", cred)
+    cd_raw = unb64u(resp.get("clientDataJSON"))
+    cd = json.loads(cd_raw.decode("utf-8"))
+    if cd.get("type") != "webauthn.create" or cd.get("challenge") != challenge:
+        raise ValueError("注册 challenge 不匹配")
+    att_raw = unb64u(resp.get("attestationObject"))
+    att, _ = cbor_decode(att_raw)
+    if not isinstance(att, dict) or not isinstance(att.get("authData"), (bytes, bytearray)):
+        raise ValueError("attestationObject 无效")
+    auth = att["authData"]
+    if len(auth) < 37 or hashlib.sha256(rp.encode()).digest() != auth[:32]:
+        raise ValueError("rpIdHash 不匹配")
+    flags = auth[32]
+    if not (flags & 0x01) or not (flags & 0x40):
+        raise ValueError("缺少用户存在或凭据数据标志")
+    pos = 37 + 16
+    if pos + 2 > len(auth):
+        raise ValueError("authData 太短")
+    cid_len = int.from_bytes(auth[pos:pos + 2], "big"); pos += 2
+    cid = auth[pos:pos + cid_len]; pos += cid_len
+    cose, _ = cbor_decode(auth, pos)
+    if not isinstance(cose, dict):
+        raise ValueError("COSE key 无效")
+    kty, alg, crv = cose.get(1), cose.get(3), cose.get(-1)
+    x, y = cose.get(-2), cose.get(-3)
+    if kty != 2 or alg != -7 or crv != 1 or not isinstance(x, (bytes, bytearray)) or not isinstance(y, (bytes, bytearray)):
+        raise ValueError("仅支持 ES256（P-256）通行密钥")
+    return b64u(cid), int.from_bytes(x, "big"), int.from_bytes(y, "big"), flags, int.from_bytes(auth[33:37], "big")
+
+
+def verify_assertion(cred, challenge, rp, rec):
+    resp = cred.get("response", cred)
+    cd_raw = unb64u(resp.get("clientDataJSON"))
+    cd = json.loads(cd_raw.decode("utf-8"))
+    if cd.get("type") != "webauthn.get" or cd.get("challenge") != challenge:
+        raise ValueError("登录 challenge 不匹配")
+    auth = unb64u(resp.get("authenticatorData"))
+    if len(auth) < 37 or hashlib.sha256(rp.encode()).digest() != auth[:32]:
+        raise ValueError("rpIdHash 不匹配")
+    flags = auth[32]
+    if not (flags & 0x01):
+        raise ValueError("用户未确认")
+    sig = unb64u(resp.get("signature"))
+    client_hash = hashlib.sha256(cd_raw).digest()
+    ok = ecdsa_verify_p256(rec["x"], rec["y"], auth + client_hash, sig)
+    return ok, int.from_bytes(auth[33:37], "big")
 
 
 def bucket(uid, percent):
@@ -285,6 +574,15 @@ class H(BaseHTTPRequestHandler):
         if p == "/health":
             return self._send(200, {"ok": True, "ver": state()["active"],
                                     "service": "online", "v": 2})
+        if p == "/.well-known/assetlinks.json":
+            return self._send(200, [{
+                "relation": ["delegate_permission/common.handle_all_urls"],
+                "target": {
+                    "namespace": "android_app",
+                    "package_name": "com.newspulse.classic",
+                    "sha256_cert_fingerprints": [CERT_SHA256]
+                }
+            }])
         if p == "/config":
             n = pick(uid)
             if not n:
@@ -324,6 +622,7 @@ class H(BaseHTTPRequestHandler):
                                     "uuid": rec.get("uuid", ""),
                                     "nickname": rec.get("nickname", ""),
                                     "account_no": rec.get("account_no", ""),
+                                    "passkey_count": passkey_count(name),
                                     "day_left": dl, "month_left": ml})
 
         # ---- v2 检查更新 ----
@@ -385,6 +684,9 @@ class H(BaseHTTPRequestHandler):
                     "recent": STATS["recent"][-12:],
                     "endpoints": ["/health", "/config", "/pages/pages.zip",
                                   "/auth/login", "/auth/register",
+                                  "/auth/qr/create", "/auth/qr/redeem",
+                                  "/auth/passkey/login/options", "/auth/passkey/login",
+                                  "/auth/passkey/register/options", "/auth/passkey/register",
                                   "/account/rename", "/account/profile", "/account/me",
                                   "/update/check", "/update/download", "/admin/"]
                 })
@@ -396,6 +698,7 @@ class H(BaseHTTPRequestHandler):
                                 "logins": rec.get("logins", 0),
                                 "nickname": rec.get("nickname", ""),
                                 "account_no": rec.get("account_no", ""),
+                                "passkeys": passkey_count(name),
                                 "renames": len(rename_log().get(name, [])),
                                 "last_seen": rec.get("last_seen", 0)})
                 return self._send(200, {"accounts": out})
@@ -425,14 +728,175 @@ class H(BaseHTTPRequestHandler):
                        "last_seen": int(time.time()), "logins": 0, "token": ""}
                 acc[name] = rec
             rec["uuid"] = uuid or rec.get("uuid", "")
+            if p == "/auth/register":
+                # 4.0.12：保存账号资料供新设备 QR / NFC / 通行密钥继承
+                for k in ("local_account", "nickname", "account_no", "signature", "password_hash"):
+                    v = b.get(k)
+                    if v is not None and str(v).strip() != "":
+                        rec[k] = str(v).strip()[:128]
+                try:
+                    rec["avatar_preset"] = int(b.get("avatar_preset", rec.get("avatar_preset", 0)) or 0)
+                except Exception:
+                    pass
             rec["last_seen"] = int(time.time())
             rec["logins"] = int(rec.get("logins", 0)) + 1
-            raw = (name + "|" + rec["uuid"] + "|" + str(int(time.time() // 3600))).encode()
-            rec["token"] = hmac.new(KEY, raw, hashlib.sha256).hexdigest()
+            rec["token"] = new_account_token(name, rec.get("uuid", ""))
             save(ACCOUNTS, acc)
             return self._send(200, {"ok": True, "token": rec["token"],
                                     "account": name,
                                     "note": "注册并登录" if rec["logins"] == 1 else "登录成功"})
+
+        # ---- 4.0.12：旧设备生成一次性继承码（QR / NFC 共用） ----
+        if p == "/auth/qr/create":
+            name = token_account(str(b.get("token", "")))
+            if name is None:
+                return self._send(401, {"ok": False, "note": "请先登录在线服务"})
+            now = int(time.time())
+            store = qr_codes()
+            store["codes"] = {k: v for k, v in store.get("codes", {}).items()
+                              if int(v.get("exp", 0)) > now}
+            code = secrets.token_urlsafe(24)
+            store["codes"][code] = {"account": name, "ts": now, "exp": now + 180}
+            save(QR_CODES, store)
+            return self._send(200, {"ok": True, "code": code,
+                                    "uri": "newspulse://inherit?code=" + code,
+                                    "expires_in": 180, "note": "继承码已生成"})
+
+        # ---- 4.0.12：新设备扫二维码 / 读 NFC 卡后兑换旧账号 ----
+        if p == "/auth/qr/redeem":
+            raw = str(b.get("code", "")).strip()
+            code = raw
+            if "code=" in raw:
+                code = raw.split("code=", 1)[1].split("&", 1)[0]
+            now = int(time.time())
+            store = qr_codes()
+            entry = store.get("codes", {}).get(code)
+            if not entry or int(entry.get("exp", 0)) < now:
+                return self._send(200, {"ok": False,
+                                        "note": "继承码无效或已过期，请在旧设备重新生成"})
+            store["codes"].pop(code, None)
+            save(QR_CODES, store)
+            name = entry.get("account", "")
+            acc = accounts()
+            rec = acc.get(name)
+            if not rec:
+                return self._send(200, {"ok": False, "note": "旧账号不存在"})
+            if not rec.get("token"):
+                rec["token"] = new_account_token(name, rec.get("uuid", ""))
+            rec["last_seen"] = now
+            acc[name] = rec
+            save(ACCOUNTS, acc)
+            payload = profile_payload(name, rec)
+            payload["note"] = "账号已继承，请设置 4~6 位数字登录密码"
+            return self._send(200, payload)
+
+        # ---- 4.0.12：通行密钥（WebAuthn / passkey）----
+        if p == "/auth/passkey/register/options":
+            name = token_account(str(b.get("token", "")))
+            if name is None:
+                return self._send(401, {"ok": False, "note": "请先登录在线服务"})
+            now = int(time.time())
+            store = passkeys()
+            rp = rp_id(self.headers.get("Host", ""))
+            ch = b64u(secrets.token_bytes(32))
+            store["pending_reg"][name] = {"challenge": ch, "ts": now, "rp": rp}
+            # 清理 5 分钟前的旧 challenge
+            store["pending_reg"] = {k: v for k, v in store["pending_reg"].items()
+                                    if now - int(v.get("ts", 0)) < 300}
+            save(PASSKEYS, store)
+            acc = accounts().get(name, {})
+            uid = b64u(hashlib.sha256(("newspulse:" + name).encode()).digest()[:16])
+            exclude = [{"type": "public-key", "id": cid}
+                       for cid, c in store["creds"].items() if c.get("account") == name]
+            opts = {
+                "challenge": ch,
+                "rp": {"name": "拾闻", "id": rp},
+                "user": {"id": uid, "name": name,
+                         "displayName": acc.get("nickname", "") or name},
+                "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
+                "timeout": 60000,
+                "attestation": "none",
+                "excludeCredentials": exclude,
+                "authenticatorSelection": {"residentKey": "preferred",
+                                           "userVerification": "preferred"}
+            }
+            return self._send(200, {"ok": True, "options": opts, "note": ""})
+
+        if p == "/auth/passkey/register":
+            name = token_account(str(b.get("token", "")))
+            if name is None:
+                return self._send(401, {"ok": False, "note": "请先登录在线服务"})
+            try:
+                cred = credential_obj(b.get("credential"))
+                store = passkeys()
+                pend = store["pending_reg"].get(name)
+                now = int(time.time())
+                if not pend or now - int(pend.get("ts", 0)) > 300:
+                    return self._send(400, {"ok": False, "note": "注册 challenge 已过期，请重新绑定"})
+                rp = pend.get("rp") or rp_id(self.headers.get("Host", ""))
+                cid, x, y, flags, sc = verify_attestation(cred, pend["challenge"], rp)
+                store["creds"][cid] = {"account": name, "x": x, "y": y,
+                                       "sign_count": sc, "created": now, "rp": rp}
+                store["pending_reg"].pop(name, None)
+                save(PASSKEYS, store)
+                return self._send(200, {"ok": True, "credential_id": cid,
+                                        "passkey_count": passkey_count(name),
+                                        "note": "通行密钥已绑定"})
+            except Exception as e:
+                return self._send(400, {"ok": False, "note": "通行密钥注册失败：" + str(e)})
+
+        if p == "/auth/passkey/login/options":
+            now = int(time.time())
+            store = passkeys()
+            rp = rp_id(self.headers.get("Host", ""))
+            ch = b64u(secrets.token_bytes(32))
+            store["pending_login"][ch] = {"ts": now, "rp": rp}
+            store["pending_login"] = {k: v for k, v in store["pending_login"].items()
+                                      if now - int(v.get("ts", 0)) < 300}
+            save(PASSKEYS, store)
+            opts = {"challenge": ch, "rpId": rp, "timeout": 60000,
+                    "userVerification": "preferred", "allowCredentials": []}
+            return self._send(200, {"ok": True, "options": opts, "note": ""})
+
+        if p == "/auth/passkey/login":
+            try:
+                cred = credential_obj(b.get("credential"))
+                cid = str(cred.get("rawId") or cred.get("id") or "")
+                store = passkeys()
+                crec = store["creds"].get(cid)
+                if not crec:
+                    return self._send(401, {"ok": False, "note": "未找到已绑定的通行密钥"})
+                resp = cred.get("response", cred)
+                cd = json.loads(unb64u(resp.get("clientDataJSON")).decode("utf-8"))
+                ch = str(cd.get("challenge", ""))
+                pend = store["pending_login"].get(ch)
+                now = int(time.time())
+                if not pend or now - int(pend.get("ts", 0)) > 300:
+                    return self._send(401, {"ok": False, "note": "登录 challenge 已过期，请重试"})
+                rp = pend.get("rp") or rp_id(self.headers.get("Host", ""))
+                ok, sc = verify_assertion(cred, ch, rp, crec)
+                if not ok:
+                    return self._send(401, {"ok": False, "note": "通行密钥签名验证失败"})
+                store["pending_login"].pop(ch, None)
+                crec["sign_count"] = sc
+                store["creds"][cid] = crec
+                save(PASSKEYS, store)
+                name = crec.get("account", "")
+                acc = accounts()
+                arec = acc.get(name)
+                if not arec:
+                    return self._send(401, {"ok": False, "note": "绑定的账号不存在"})
+                if not arec.get("token"):
+                    arec["token"] = new_account_token(name, arec.get("uuid", ""))
+                arec["last_seen"] = now
+                arec["logins"] = int(arec.get("logins", 0)) + 1
+                acc[name] = arec
+                save(ACCOUNTS, acc)
+                payload = profile_payload(name, arec)
+                payload["note"] = "通行密钥登录成功"
+                return self._send(200, payload)
+            except Exception as e:
+                return self._send(401, {"ok": False, "note": "通行密钥登录失败：" + str(e)})
 
         # ---- v2.1 账号编号修改：服务器权威记账，客户端说了不算 ----
         if p == "/account/rename":
@@ -481,6 +945,15 @@ class H(BaseHTTPRequestHandler):
             rec = accounts()
             cur = rec.get(name, {})
             cur["nickname"] = nick
+            for k in ("signature", "password_hash", "account_no", "local_account"):
+                v = b.get(k)
+                if v is not None and str(v).strip() != "":
+                    cur[k] = str(v).strip()[:128]
+            if b.get("avatar_preset") is not None:
+                try:
+                    cur["avatar_preset"] = int(b.get("avatar_preset") or 0)
+                except Exception:
+                    pass
             rec[name] = cur
             save(ACCOUNTS, rec)
             return self._send(200, {"ok": True, "nickname": nick,

@@ -151,7 +151,10 @@ object HomePages {
         h.note("正在解析视频地址…")
         VideoSources.resolve(e.link) { media ->
             if (media.isNullOrBlank()) {
-                h.note("这个视频页没有解析到可直接播放的地址，可点「用其他应用打开」看网页")
+                // 4.0.12：抓取渠道视频无站内视频源时，弹窗让用户选「不前往 / 前往」第三方应用
+                h.note("当前视频没有站内视频源，需要前往第三方应用打开")
+                val act = c as? Activity
+                if (act != null) ThirdPartyVideo.confirmOpen(act, e.link)
                 return@resolve
             }
             val i = Intent(c, PlayerActivity::class.java)

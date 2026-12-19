@@ -61,15 +61,26 @@ object Account {
             .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     } catch (_: Exception) { pw }
 
+    /** 4.0.12：常规账号密码 4~16 位；QR / NFC 继承后的快捷登录密码固定 4~6 位数字。 */
+    const val PASS_MIN = 4
+    const val PASS_MAX = 16
+    const val PIN_MIN = 4
+    const val PIN_MAX = 6
+
+    fun passwordValid(pw: String): Boolean = pw.length in PASS_MIN..PASS_MAX
+    fun pinValid(pin: String): Boolean = pin.length in PIN_MIN..PIN_MAX && pin.all { it.isDigit() }
+
     /** 注册：写入用户名、账号编号与密码摘要；UUID 暂空，等发行流程补上。 */
     fun register(username: String, password: String): Boolean {
         val name = username.trim()
-        if (name.isEmpty() || password.isEmpty()) return false
+        if (name.isEmpty() || !passwordValid(password)) return false
         val acc = "NP" + (100000 + (name.hashCode() and 0x7FFFFFFF) % 900000).toString()
         Prefs.setAccName(name)
         Prefs.setAccAccount(acc)
         Prefs.setAccPassHash(hash(password))
         Prefs.setAccUuid("")
+        Prefs.setAccPinHash("")
+        Prefs.setPasskeyBound(false)
         Prefs.setLoggedIn(true)   // 注册完即为已登录，不然下一步登录态还是关的
         return true
     }
@@ -77,10 +88,28 @@ object Account {
     /** 登录：账号 / 用户名 / UUID 三选一 + 密码摘要比对。 */
     fun login(identity: String, password: String): Boolean {
         val id = identity.trim()
-        if (id.isEmpty() || password.isEmpty()) return false
+        if (id.isEmpty() || !passwordValid(password)) return false
         val match = id == Prefs.accName() || id == Prefs.accAccount() ||
             (Prefs.accUuid().isNotBlank() && id.equals(Prefs.accUuid(), ignoreCase = true))
         return match && Prefs.accPassHash() == hash(password)
+    }
+
+    // ---------- 4.0.12：4~6 位数字登录密码（QR / NFC 继承后设置） ----------
+
+    fun hasPin(): Boolean = Prefs.accPinHash().isNotBlank()
+
+    /** 设置 / 修改 4~6 位数字登录密码；传空串表示清除。 */
+    fun setPin(pin: String): Boolean {
+        if (pin.isBlank()) { Prefs.setAccPinHash(""); return true }
+        if (!pinValid(pin)) return false
+        Prefs.setAccPinHash(hash(pin))
+        return true
+    }
+
+    /** 校验 4~6 位数字登录密码，只对已有本地账号生效。 */
+    fun loginWithPin(pin: String): Boolean {
+        if (!hasPin() || !pinValid(pin) || Prefs.accName().isBlank()) return false
+        return Prefs.accPinHash() == hash(pin)
     }
 
     /** UUID 发行：标准随机 UUID。 */

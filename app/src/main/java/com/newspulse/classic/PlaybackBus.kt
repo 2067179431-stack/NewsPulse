@@ -31,6 +31,11 @@ object PlaybackBus {
         mp = null
     }
 
+    /** 4.0.12：只断开「自己那一个」播放器，避免旧页面 onDestroy 把新页面的播放器引用清掉。 */
+    fun clearIf(p: MediaPlayer?) {
+        if (p != null && mp === p) mp = null
+    }
+
     fun has(): Boolean = mp != null
 
     /** 真停：stop + reset + release，一处调用，声音立刻断。 */

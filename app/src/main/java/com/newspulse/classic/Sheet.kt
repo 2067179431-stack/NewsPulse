@@ -31,6 +31,7 @@ object Sheet {
         inputHint: String = "",
         inputValue: String = "",
         mask: Boolean = false,
+        number: Boolean = false,
         cancelable: Boolean = true,
         actions: List<Pair<String, (String) -> Unit>>
     ) {
@@ -88,7 +89,13 @@ object Sheet {
                 setSingleLine(true)
                 background = Ui.shape(c, Ui.SURFACE2, Ui.STROKE, 12, 1)
                 setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10))
-                if (mask) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                if (number) {
+                    inputType = if (mask)
+                        InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                    else InputType.TYPE_CLASS_NUMBER
+                } else if (mask) {
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, Ui.dp(c, 12), 0, 0) }

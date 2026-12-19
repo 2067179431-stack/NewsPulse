@@ -56,6 +56,11 @@ import org.videolan.libvlc.interfaces.IVLCVout
  */
 class PlayerActivity : AppCompatActivity() {
 
+    private companion object {
+        @Volatile private var activePlayers = 0
+    }
+
+
     private val main = Handler(Looper.getMainLooper())
 
     private var player: MediaPlayer? = null
@@ -124,6 +129,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activePlayers += 1
         Ui.applyNight(this)
         url = intent.getStringExtra("url").orEmpty()
         audio = intent.getBooleanExtra("audio", false)
@@ -788,7 +794,8 @@ class PlayerActivity : AppCompatActivity() {
         qualityBtn = q
         val subBtn = toolBtn("字幕", "开关字幕") { toggleSubtitle() }
         val fs = toolBtn("全屏", "全屏播放。切换到横屏全屏模式") { toggleFullscreen() }
-        listOf(q, subBtn, fs).forEachIndexed { i, v ->
+        val audioBtn = toolBtn("听音频", "切换到音频播放器，只收听声音") { switchToAudio() }
+        listOf(q, subBtn, fs, audioBtn).forEachIndexed { i, v ->
             tools.addView(v, LinearLayout.LayoutParams(0, Ui.dp(c, 40), 1f).apply {
                 setMargins(if (i == 0) 0 else Ui.dp(c, 8), 0, 0, 0)
             })
@@ -2362,6 +2369,7 @@ class PlayerActivity : AppCompatActivity() {
     // ---------------- 音频：保持系统 MediaPlayer，不动口径 ----------------
 
     private fun startAudio() {
+        if (isFinishing || isDestroyed) return
         releasePlayer()
         try {
             val mp = MediaPlayer()
@@ -2397,7 +2405,7 @@ class PlayerActivity : AppCompatActivity() {
                 val attempt = ++retryCount
                 if (attempt <= 2) {
                     setStatus("广播流 · 连接失败，正在自动重试（第 $attempt 次）…", false)
-                    main.postDelayed({ if (audio && !isFinishing) startAudio() }, 1000L)
+                    main.postDelayed({ if (audio && !isFinishing && !isDestroyed) startAudio() }, 1000L)
                 } else {
                     setStatus("广播流 · 解码失败（$what），请用其他应用打开", false)
                     showHint("无法播放该音频（$what/$extra），可点右上角菜单用其他应用打开。")
@@ -2405,11 +2413,12 @@ class PlayerActivity : AppCompatActivity() {
                 true
             }
             mp.prepareAsync()
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
             playing = false
+            prepared = false
             updatePlayUi()
             setStatus("广播流 · 无法打开流，请用其他应用打开", false)
-            showHint("无法打开该音频地址：" + url)
+            showHint("无法打开该音频地址：" + (t.message ?: url))
         }
     }
 
@@ -2455,12 +2464,14 @@ class PlayerActivity : AppCompatActivity() {
         stopProgressTicker()
         releaseExo()
         releaseVlcPlayback()
-        try { player?.reset() } catch (_: Exception) { }
-        try { player?.release() } catch (_: Exception) { }
+        val own = player
         player = null
+        try { own?.reset() } catch (_: Exception) { }
+        try { own?.release() } catch (_: Exception) { }
+        // 4.0.12：只断自己这一只播放器，避免旧页面 onDestroy 把新页面的音频播放器引用清掉
+        PlaybackBus.clearIf(own)
         prepared = false
         playing = false
-        PlaybackBus.clear()
     }
 
     /**
@@ -2573,6 +2584,8 @@ class PlayerActivity : AppCompatActivity() {
             MoreSheet.Group("用其他应用打开", openItems),
             MoreSheet.Group("播放与网络", listOf(
                 MoreSheet.Item("重新检测", "重新检测网络、频道状态与解码") { retryDecode() },
+                if (!audio) MoreSheet.Item("仅听音频", "切换到音频播放器，只收听这个视频的声音") { switchToAudio() }
+                else MoreSheet.Item("音频播放中", "当前已经是音频播放器") { showHint("当前正在音频播放") },
                 MoreSheet.Item(
                     "换解码内核（当前：" + (if (exo != null) "ExoPlayer" else if (usingVlc) "VLC" else "系统") + "）",
                     "ExoPlayer 与系统内核之间切换，用来判断是源的问题还是解码的问题"
@@ -2717,11 +2730,40 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun openExternal() {
+        if (url.isBlank()) {
+            ThirdPartyVideo.confirmOpen(this, "")
+            return
+        }
         try {
             val i = Intent(Intent.ACTION_VIEW)
             i.setDataAndType(Uri.parse(url), if (audio) "audio/*" else "video/*")
             startActivity(i)
-        } catch (_: Exception) { }
+        } catch (_: Throwable) {
+            // 没有可处理的外部应用 / 没有可用视频源时，按抓取渠道视频口径提醒
+            ThirdPartyVideo.confirmOpen(this, url)
+        }
+    }
+
+    /** 4.0.12：视频播放器切到音频播放器（独立页面，切过去后旧页面销毁不会再误杀新播放器）。 */
+    private fun switchToAudio() {
+        if (audio) return
+        if (url.isBlank()) {
+            ThirdPartyVideo.confirmOpen(this, "")
+            return
+        }
+        try {
+            val j = Intent(this, PlayerActivity::class.java)
+            j.putExtra("url", url)
+            j.putExtra("audio", true)
+            j.putExtra("stream", "audio")
+            j.putExtra("name", name.ifBlank { "音频播放" })
+            j.putExtra("channel_id", channelId)
+            j.putExtra("ui_mode", uiMode.ifBlank { "normal" })
+            startActivity(j)
+            finish()
+        } catch (t: Throwable) {
+            showHint("切换音频失败：" + (t.message ?: "未知错误"))
+        }
     }
 
     override fun onPause() {
@@ -2773,6 +2815,10 @@ class PlayerActivity : AppCompatActivity() {
         AudioFocus.release(this)
         if (PlaybackBus.onRemoteStop === remoteStopCb) PlaybackBus.onRemoteStop = null
 
+        val remainingPlayers: Int = synchronized(this) {
+            activePlayers = (activePlayers - 1).coerceAtLeast(0)
+            activePlayers
+        }
         val keep = audio && Prefs.audioKeepAlive() && playing
         if (keep) {
             // v3.8.8：后台继续收听成立的关键 —— 页面销毁不 release 播放器，
@@ -2783,9 +2829,11 @@ class PlayerActivity : AppCompatActivity() {
             surface = null
             surfaceReady = false
         } else {
-            // 先释放页面播放器（会断掉桥接引用），再停服务，避免 Service 重复 release
+            // 4.0.12：先释放自己的播放器（只断自己的桥接引用），再只撤服务/通知；
+            // 不调用 PlaybackBus.stop()，避免切换到新音频页时旧页销毁误杀新页面的播放器。
             releasePlayer()
-            PlaybackService.stop(this)
+            // 4.0.12：如果已经切到新的播放页（activePlayers>0），旧页销毁不要撤掉新页面的后台服务/通知
+            if (remainingPlayers == 0) PlaybackService.stop(this, alsoStopPlayer = false)
             try { surface?.release() } catch (_: Exception) { }
             surface = null
             surfaceReady = false

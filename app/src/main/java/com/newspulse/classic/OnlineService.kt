@@ -161,6 +161,11 @@ object OnlineService {
             j.put("nickname", nickname)
             j.put("token", Prefs.onlineToken())
             j.put("uuid", Prefs.accUuid())
+            // 4.0.12：资料一起同步，供新设备继承头像预设 / 签名 / 密码摘要
+            j.put("avatar_preset", Prefs.avatarPreset())
+            j.put("signature", Prefs.signature())
+            j.put("password_hash", Prefs.accPassHash())
+            j.put("account_no", Prefs.accAccount())
             val r = req(b + "/account/profile", "POST", j.toString())
             val bytes = r.second
             val ok = if (r.first == 200 && bytes != null) {
@@ -296,6 +301,183 @@ object OnlineService {
             val resultFile = done
             main.post { onDone(resultFile, resultWhy) }
             }
+        }.start()
+    }
+
+    // ---------- 4.0.12：账号继承（QR 码 / NFC 卡 / 通行密钥） ----------
+
+    data class InheritResult(
+        val ok: Boolean,
+        val account: String,
+        val token: String,
+        val uuid: String,
+        val nickname: String,
+        val accountNo: String,
+        val signature: String,
+        val avatarPreset: Int,
+        val passwordHash: String,
+        val passkeyCount: Int,
+        val note: String
+    )
+
+    private fun parseInherit(o: JSONObject, fallbackAccount: String, note: String): InheritResult {
+        val acc = o.optString("account", "").ifBlank { fallbackAccount }
+        return InheritResult(
+            ok = o.optBoolean("ok", false),
+            account = acc,
+            token = o.optString("token", ""),
+            uuid = o.optString("uuid", ""),
+            nickname = o.optString("nickname", ""),
+            accountNo = o.optString("account_no", ""),
+            signature = o.optString("signature", ""),
+            avatarPreset = o.optInt("avatar_preset", 0),
+            passwordHash = o.optString("password_hash", ""),
+            passkeyCount = o.optInt("passkey_count", 0),
+            note = o.optString("note", note)
+        )
+    }
+
+    /** 旧设备生成一次性继承码（3 分钟有效），二维码与 NFC 写卡共用。 */
+    fun createInheritCode(ctx: Context, onDone: (String?, String) -> Unit) {
+        val b = base(ctx)
+        Thread {
+            val j = JSONObject()
+            j.put("token", Prefs.onlineToken())
+            j.put("uuid", Prefs.accUuid())
+            j.put("app", AppVer.CODE)
+            val r = req(b + "/auth/qr/create", "POST", j.toString())
+            val bytes = r.second
+            if (r.first == 200 && bytes != null) {
+                try {
+                    val o = JSONObject(String(bytes, Charsets.UTF_8))
+                    val code = o.optString("code", "")
+                    val uri = o.optString("uri", "").ifBlank {
+                        if (code.isNotBlank()) "newspulse://inherit?code=" + code else ""
+                    }
+                    if (o.optBoolean("ok", false) && code.isNotBlank()) {
+                        main.post { onDone(uri, "一次性继承码已生成，3 分钟内有效") }
+                    } else {
+                        main.post { onDone(null, o.optString("note", "生成继承码失败")) }
+                    }
+                } catch (e: Exception) {
+                    main.post { onDone(null, "返回内容无法解析") }
+                }
+            } else {
+                main.post { onDone(null, "在线服务返回 ${r.first}") }
+            }
+        }.start()
+    }
+
+    /** 新设备扫到二维码 / 读到 NFC 卡后兑换旧账号，成功后旧账号资料随结果返回。 */
+    fun redeemInheritCode(ctx: Context, code: String, onDone: (InheritResult) -> Unit) {
+        val b = base(ctx)
+        val rawCode = code.trim()
+        Thread {
+            val j = JSONObject()
+            j.put("code", rawCode)
+            j.put("uuid", Prefs.accUuid())
+            j.put("app", AppVer.CODE)
+            val r = req(b + "/auth/qr/redeem", "POST", j.toString())
+            val bytes = r.second
+            val out = if (r.first == 200 && bytes != null) {
+                try {
+                    val o = JSONObject(String(bytes, Charsets.UTF_8))
+                    parseInherit(o, "", "账号已继承")
+                } catch (e: Exception) {
+                    InheritResult(false, "", "", "", "", "", "", 0, "", 0, "返回内容无法解析")
+                }
+            } else {
+                InheritResult(false, "", "", "", "", "", "", 0, "", 0,
+                    "在线服务返回 ${r.first}（二维码或 NFC 卡可能已过期）")
+            }
+            main.post { onDone(out) }
+        }.start()
+    }
+
+    private fun innerOptions(o: JSONObject?): Pair<JSONObject?, String> {
+        if (o == null) return Pair(null, "返回内容无法解析")
+        if (!o.optBoolean("ok", false)) return Pair(null, o.optString("note", "在线服务拒绝请求"))
+        return Pair(o.optJSONObject("options"), o.optString("note", ""))
+    }
+
+    /** 通行密钥注册 option（需已登录在线账号）。 */
+    fun passkeyRegisterOptions(ctx: Context, onDone: (org.json.JSONObject?, String) -> Unit) {
+        val b = base(ctx)
+        Thread {
+            val j = JSONObject()
+            j.put("token", Prefs.onlineToken())
+            j.put("uuid", Prefs.accUuid())
+            j.put("app", AppVer.CODE)
+            val r = req(b + "/auth/passkey/register/options", "POST", j.toString())
+            val o = if (r.first == 200 && r.second != null) try {
+                JSONObject(String(r.second!!, Charsets.UTF_8))
+            } catch (e: Exception) { null } else null
+            val (opt, note) = innerOptions(o)
+            main.post { onDone(opt, note.ifBlank { if (r.first != 200) "在线服务返回 ${r.first}" else "" }) }
+        }.start()
+    }
+
+    /** 提交通行密钥创建结果（registrationResponseJson）。 */
+    fun passkeyRegister(ctx: Context, responseJson: String, onDone: (Boolean, String) -> Unit) {
+        val b = base(ctx)
+        Thread {
+            val j = JSONObject()
+            j.put("token", Prefs.onlineToken())
+            j.put("uuid", Prefs.accUuid())
+            j.put("app", AppVer.CODE)
+            try { j.put("credential", JSONObject(responseJson)) }
+            catch (e: Exception) { j.put("credential", responseJson) }
+            val r = req(b + "/auth/passkey/register", "POST", j.toString())
+            val bytes = r.second
+            val out = if (r.first == 200 && bytes != null) try {
+                val o = JSONObject(String(bytes, Charsets.UTF_8))
+                Pair(o.optBoolean("ok", false), o.optString("note", ""))
+            } catch (e: Exception) { Pair(false, "返回内容无法解析") }
+            else Pair(false, "在线服务返回 ${r.first}")
+            main.post { onDone(out.first, out.second) }
+        }.start()
+    }
+
+    /** 通行密钥登录 option（无需先知道账号，走可发现凭据）。 */
+    fun passkeyLoginOptions(ctx: Context, onDone: (org.json.JSONObject?, String) -> Unit) {
+        val b = base(ctx)
+        Thread {
+            val j = JSONObject()
+            j.put("uuid", Prefs.accUuid())
+            j.put("app", AppVer.CODE)
+            val r = req(b + "/auth/passkey/login/options", "POST", j.toString())
+            val o = if (r.first == 200 && r.second != null) try {
+                JSONObject(String(r.second!!, Charsets.UTF_8))
+            } catch (e: Exception) { null } else null
+            val (opt, note) = innerOptions(o)
+            main.post { onDone(opt, note.ifBlank { if (r.first != 200) "在线服务返回 ${r.first}" else "" }) }
+        }.start()
+    }
+
+    /** 提交通行密钥断言（authenticationResponseJson），服务端验签后返回账号资料。 */
+    fun passkeyLogin(ctx: Context, responseJson: String, onDone: (InheritResult) -> Unit) {
+        val b = base(ctx)
+        Thread {
+            val j = JSONObject()
+            j.put("uuid", Prefs.accUuid())
+            j.put("app", AppVer.CODE)
+            try { j.put("credential", JSONObject(responseJson)) }
+            catch (e: Exception) { j.put("credential", responseJson) }
+            val r = req(b + "/auth/passkey/login", "POST", j.toString())
+            val bytes = r.second
+            val out = if (r.first == 200 && bytes != null) {
+                try {
+                    val o = JSONObject(String(bytes, Charsets.UTF_8))
+                    parseInherit(o, "", if (o.optBoolean("ok", false)) "通行密钥登录成功" else "")
+                } catch (e: Exception) {
+                    InheritResult(false, "", "", "", "", "", "", 0, "", 0, "返回内容无法解析")
+                }
+            } else {
+                InheritResult(false, "", "", "", "", "", "", 0, "", 0,
+                    if (r.first == 401) "通行密钥验证失败或未绑定"
+                    else "在线服务返回 ${r.first}")
+            }
+            main.post { onDone(out) }
         }.start()
     }
 

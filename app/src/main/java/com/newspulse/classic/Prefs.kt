@@ -178,6 +178,12 @@ object Prefs {
     fun setAccPassHash(value: String) = put("acc_pass_hash", value)
     fun accUuid(): String = str("acc_uuid", "")
     fun setAccUuid(value: String) = put("acc_uuid", value)
+    /** 4.0.12：QR / NFC 继承账号后设置的 4~6 位数字快捷登录密码摘要。 */
+    fun accPinHash(): String = str("acc_pin_hash", "")
+    fun setAccPinHash(value: String) = put("acc_pin_hash", value)
+    /** 4.0.12：本机账号是否已在在线服务绑定通行密钥（passkey）。 */
+    fun passkeyBound(): Boolean = bool("passkey_bound", false)
+    fun setPasskeyBound(value: Boolean) = put("passkey_bound", value)
     /**
      * 独立的登录态标志。账号资料（用户名/编号/密码摘要/UUID）始终保留，
      * 退出登录只把这个标志置 false，随时能用原账号密码再登。
@@ -223,6 +229,7 @@ object Prefs {
     fun eraseAccount() {
         setLoggedIn(false)
         setAccName(""); setAccAccount(""); setAccPassHash(""); setAccUuid("")
+        setAccPinHash(""); setPasskeyBound(false)
     }
 
     // ---------- 头像：默认款索引 + 自定义图片（内部 filesDir 路径） ----------
