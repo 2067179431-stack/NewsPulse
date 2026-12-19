@@ -15,12 +15,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 三个判定：
  *  - 内部 = 连没连内网           → Intranet.probeBlocking()
  *  - 服务 = 连没连在线服务器     → Prefs.serverUrl()（默认旧版内网地址）+ 真实 /health 往返
- *  - 信号 = 网络延迟 + 服务可用性 → 3 格正常 / 2 格部分功能受限 / 1 格仅基础功能 / 0 格无服务
+ *  - 信号 = 网络延迟 + 内容可用性（双判定） → 3 格正常 / 2 格部分功能受限 / 1 格仅基础功能 / 0 格无服务
  *
- * 4.0.14 起信号不再只看 /health 往返耗时，还看服务可用性（/health 返回的 modules）：
+ * 4.0.14 起信号不再只看 /health 往返耗时，还看内容可用性（/health 返回的 modules）：
  *  - 延迟档：< 600ms 3 档，< 1500ms 2 档，≥ 1500ms 1 档；
  *  - 可用性档：全部在线服务模块齐全 = 3 档；核心模块齐全但有缺失 = 2 档；
- *              仅最基础健康检查可用 = 1 档（内网连接由左侧“内网连接”单独显示，不混入在线信号）；
+ *              仅最基础健康检查可用 = 1 档；
+ *  - 信号图标只判定在线服务，不判定内网；内网连接由左侧“内网连接”单独显示，内网直播不受信号格限制。
  *  - 最终格数 = 延迟档与可用性档取较小值，再限制到 0..3。
  * 不拿公开新闻源（中新网 / 人民网）冒充在线服务。
  *
@@ -49,14 +50,14 @@ object ServiceStatus {
         val checked: Boolean = false,
         val internal: Boolean = false,     // 连着内网？
         val service: Boolean = false,      // 连上在线服务器？
-        val bars: Int = 0,                 // 0..3 格：延迟 + 服务可用性综合判定
+        val bars: Int = 0,                 // 0..3 格：延迟 + 内容可用性双判定
         val pingMs: Long = -1L,
         val internalNote: String = "内网尚未检测",
         val serviceNote: String = "在线服务器尚未检测",
         val networkLabel: String = "尚未判定",   // 当前连的是哪个网络
         val at: Long = System.currentTimeMillis(),
         val latencyTier: Int = 0,          // 0..3 延迟档
-        val availabilityTier: Int = 0,     // 0..3 服务可用性档
+        val availabilityTier: Int = 0,     // 0..3 内容可用性档
         val availableModules: List<String> = emptyList(),
         val missingModules: List<String> = emptyList()
     ) {
@@ -75,8 +76,8 @@ object ServiceStatus {
                     else ServiceStatus.restrictionFor(bars.coerceIn(0, 3), missingModules)
 
         val moduleSummary: String
-            get() = if (!service) "服务可用性：在线服务未连接"
-                    else "服务可用性：${availableModules.size}/${ServiceStatus.FULL_MODULES.size}"
+            get() = if (!service) "内容可用性：在线服务未连接"
+                    else "内容可用性：${availableModules.size}/${ServiceStatus.FULL_MODULES.size}"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -124,7 +125,7 @@ object ServiceStatus {
     }
 
     /**
-     * 自检结果播种：内部 / 在线各自点灯，信号由延迟 + 服务可用性综合判定。
+     * 自检结果播种：内部 / 在线各自点灯，信号由延迟 + 内容可用性双判定。
      * 由 SelfCheck 在真探测完成后调用，状态行与初始化提示读的是同一份快照，
      * 不再各判各的；也不在启动阶段重复发一次 /health。
      */
@@ -226,7 +227,7 @@ object ServiceStatus {
         if (!s.checked) {
             "状态行，正在初始化检测。当前网络：${s.networkLabel}。当前没有信号，" +
                 "内网连接、在线服务、信号三项都未点亮。检测完成后，连上内网会显示蓝色内网连接，" +
-                "连上在线服务会显示绿色在线服务，信号按网络延迟和服务可用性判定。"
+                "连上在线服务会显示绿色在线服务，信号按网络延迟和内容可用性双判定。"
         } else {
             val barText = if (s.service) "${s.bars} 格信号，${s.tierLabel}" else "无信号，灰色格加红色斜杠"
             "状态行，当前网络：${s.networkLabel}。从左到右：" +
@@ -337,11 +338,11 @@ object ServiceStatus {
 
     /** 各档位对用户的功能限制说明，状态行、读屏、门禁与弹窗共用。 */
     fun restrictionFor(bars: Int, missing: List<String> = emptyList()): String = when (bars.coerceIn(0, 3)) {
-        3 -> "三格正常：延迟正常，在线与内网服务齐全，全部功能可用。"
-        2 -> "两格受限：延迟偏高或在线服务缺失" +
+        3 -> "三格正常：延迟正常，在线服务齐全，全部功能可用。"
+        2 -> "两格受限：延迟偏高或部分内容/服务不可用" +
             (if (missing.isNotEmpty()) "（缺${missing.joinToString("、") { moduleLabel(it) }}）" else "") +
-            "；在线账号继承、通行密钥、账号改名与在线更新暂不可用，浏览、登录、资料同步与内网直播可用。"
-        1 -> "一格基础：延迟过高或仅最基础服务可用；仅保留本地浏览、收藏、设置、本地账号与内网直播，在线账号、同步、继承、通行密钥、双重认证与在线更新暂不可用。"
+            "；在线账号继承、通行密钥、账号改名与在线更新暂不可用，浏览、登录与资料同步可用；内网直播按内网连接单独判断，不受信号格限制。"
+        1 -> "一格基础：延迟过高或大部分内容/服务不可用；仅保留本地浏览、收藏、设置与本地账号，在线账号、同步、继承、通行密钥、双重认证与在线更新暂不可用；内网直播由内网连接单独决定，不受信号格限制。"
         else -> "无信号：在线服务未连接，仅本地功能可用。"
     }
 

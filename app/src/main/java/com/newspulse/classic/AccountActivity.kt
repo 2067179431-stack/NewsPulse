@@ -571,7 +571,7 @@ class AccountActivity : AppCompatActivity() {
         ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "当前信号${snap.bars}格，${what}暂不可用",
             listOf(
                 blocked,
-                "需要${need}信号；信号按网络延迟与服务可用性判定，可查看顶部状态行。",
+                "需要${need}信号；信号按网络延迟与内容可用性双判定，可查看顶部状态行。",
                 snap.serviceNote
             ),
             listOf(

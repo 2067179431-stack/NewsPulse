@@ -30,7 +30,7 @@ import android.widget.TextView
  *  - 右侧：两个纯状态文字「内网连接」「在线服务」+ 三格信号。
  *    · 内网连接：已连接蓝色，未连接灰色
  *    · 在线服务：已连接绿色，未连接灰色
- *    · 信号：三格绿（正常）/ 两格黄（部分功能受限）/ 一格橙（仅基础功能）/ 无信号灰格 + 红斜杠
+ *    · 信号：只判定在线服务：延迟 + 内容可用性双判定：三格绿（正常）/ 两格绿（部分功能受限）/ 一格黄（仅基础功能）/ 无信号灰格 + 红斜杠
  * 这两个状态不是按钮，不可点击、不带胶囊底色。
  */
 class StatusStripView(c: Context) : LinearLayout(c) {
@@ -208,7 +208,7 @@ class StatusStripView(c: Context) : LinearLayout(c) {
         internalStatus.contentDescription = "内网连接，${if (s.internal) "已连接" else "未连接"}"
         serviceStatus.contentDescription = "在线服务，${if (s.service) "已连接" else "未连接"}"
 
-        // —— 三格信号：延迟 + 服务可用性综合判定；服务断 → 0 格 ——
+        // —— 三格信号：延迟 + 内容可用性双判定；服务断 → 0 格 ——
         val lit = if (!s.checked || !s.service) 0 else s.bars.coerceIn(0, 3)
         bars.lit = lit
         bars.invalidate()
@@ -379,7 +379,7 @@ private class AnnounceMarquee(c: Context, textSp: Float) : View(c) {
     }
 }
 
-/** 4.0 三格信号：三格绿（正常）/ 两格黄（部分功能受限）/ 一格橙（仅基础功能）/ 无信号灰格 + 红斜杠。 */
+/** 4.0 三格信号：只判在线服务：三格绿（正常）/ 两格绿（部分功能受限）/ 一格黄（仅基础功能）/ 无信号灰格 + 红斜杠。 */
 private class Signal3View(c: Context, private val weight: Float) : View(c) {
     var lit = 0
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -404,8 +404,7 @@ private class Signal3View(c: Context, private val weight: Float) : View(c) {
             p.color = when {
                 lit == 0 -> off
                 i >= lit -> off
-                lit == 1 -> Ui.ORANGE
-                lit == 2 -> yellow
+                lit == 1 -> yellow
                 else -> green
             }
             val x = insetX + i * (bw + gap)

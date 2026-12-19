@@ -68,7 +68,7 @@ class TestModeActivity : AppCompatActivity() {
             )
         }
         root.addView(line)
-        crumb = mono(c, "测试模式 · v4.0.14", 10.5f, Ui.MUTED).apply {
+        crumb = mono(c, "测试模式 · v4.0.15", 10.5f, Ui.MUTED).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -103,7 +103,7 @@ class TestModeActivity : AppCompatActivity() {
             setPadding(Ui.dp(c, 10), 0, 0, 0)
         })
         addView(View(c).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        addView(V4.badge(c, "v4.0.14", Ui.SURFACE2, Ui.ACCENT, 10.5f))
+        addView(V4.badge(c, "v4.0.15", Ui.SURFACE2, Ui.ACCENT, 10.5f))
     }
 
     private fun mono(c: Context, s: String, size: Float, color: Int): TextView =

@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
             main.postDelayed(this, 30_000L)
         }
     }
-    /** 信号按延迟 + 服务可用性刷新后，同步更新顶部受限提示条。 */
+    /** 信号按延迟 + 内容可用性刷新后，同步更新顶部受限提示条。 */
     private val statusListener: (ServiceStatus.Snapshot) -> Unit = { _ ->
         main.post { syncWarnBar() }
     }
@@ -378,7 +378,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
             snap.checked && snap.service && bars == 2 ->
                 text = "注意：当前信号两格，部分在线功能受限（账号继承、通行密钥、账号改名、在线更新），请您留意"
             snap.checked && snap.service && bars == 1 ->
-                text = "注意：当前信号一格，仅基础功能可用（本地浏览、收藏、设置与内网直播），请您留意"
+                text = "注意：当前信号一格，仅基础功能可用（本地浏览、收藏、设置与本地账号），内网直播不受影响"
             else -> text = ""
         }
         if (text.isEmpty()) {
