@@ -51,11 +51,11 @@ object SelfCheck {
     const val CODE_RECOVER = "8085"      // 绿：已恢复内网连接
     const val CODE_EPG = "8086"          // 蓝：节目单暂未获取
 
-    const val TXT_OFFLINE_1 = "暂时无法获取最新新闻与账号数据，相关更新会在下次连接在线服务器后同步。"
-    const val TXT_OFFLINE_2 = "即使当前处于离线模式，本地浏览、收藏与稍后读仍可照常使用。"
-    const val TXT_LOGIN_1 = "暂时无法完成在线账号登录，已为你启用本地登录。"
-    const val TXT_LOGIN_2 = "本次的昵称、签名与收藏等变动，会在下次连上服务器后同步到账号；即使处于离线状态，你仍可照常使用本地功能。"
-    const val TXT_DEGRADE = "您的设备目前暂不支持该功能，您将进入降级模式。部分功能将不可用，请您留意。"
+    const val TXT_OFFLINE_1 = "当前无法连接至在线服务。"
+    const val TXT_OFFLINE_2 = "已进入离线模式，本地浏览、收藏与设置仍可使用。"
+    const val TXT_LOGIN_1 = "当前无法连接至在线服务。"
+    const val TXT_LOGIN_2 = "已切换至本地账号，联网后可重新登录在线服务。"
+    const val TXT_DEGRADE = "部分功能暂不可用，已进入降级模式。"
     const val TXT_INTRANET = "当前无法连接至内网，您可以尝试连接 WiFi 内网、WAPI 内网或 VPN 内网"
 
     data class Result(
@@ -368,8 +368,7 @@ object SelfCheck {
                 else
                     ServiceStatus.current.serviceNote.ifBlank { "在线服务器地址已配置，但当前连不上" }
                 notice(a, LEVEL_BLUE, "使用本地账号",
-                    listOf(TXT_LOGIN_1, TXT_LOGIN_2, reason,
-                        ServiceStatus.describe()), CODE_LOGIN) {
+                    listOf(TXT_LOGIN_1, TXT_LOGIN_2, reason), CODE_LOGIN) {
                     degradeIfNeeded(a, r, onFinish)
                 }
             } else {
@@ -388,9 +387,8 @@ object SelfCheck {
         }
 
         if (!r.networkOk) {
-            notice(a, LEVEL_YELLOW, "进入离线模式",
-                listOf(TXT_OFFLINE_1, TXT_OFFLINE_2,
-                    ServiceStatus.describe()), CODE_OFFLINE) { afterNetwork() }
+            notice(a, LEVEL_YELLOW, "当前无法连接至在线服务",
+                listOf(TXT_OFFLINE_1, TXT_OFFLINE_2), CODE_OFFLINE) { afterNetwork() }
         } else {
             afterNetwork()
         }
@@ -399,7 +397,7 @@ object SelfCheck {
     private fun degradeIfNeeded(a: Activity, r: Result, onFinish: (Result) -> Unit) {
         if (!r.capabilityOk || r.degradeReason.isNotBlank()) {
             notice(a, LEVEL_YELLOW, "进入降级模式",
-                listOf(TXT_DEGRADE, ServiceStatus.describe()),
+                listOf(TXT_DEGRADE),
                 CODE_LOGIN) { onFinish(r) }
         } else {
             onFinish(r)

@@ -399,7 +399,7 @@ class AccountActivity : AppCompatActivity() {
             live -> "立即上传本地资料至在线服务"
             else -> "重新检测在线服务并同步"
         }
-        hero.addView(V4.outlineButton(c, btnLabel) { syncOnline() }.apply {
+        hero.addView(V4.outlineButton(c, btnLabel) { if (live && synced) syncOnline() else loginOnlineWithWelcome() }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)
             ).apply { setMargins(0, Ui.dp(c, 10), 0, 0) }
@@ -505,7 +505,9 @@ class AccountActivity : AppCompatActivity() {
             synced -> "上次已登录（${Account.onlineName()}）· 当前未连接"
             else -> "未登录 · 连上后自动上传本地账号"
         }
-        g2.addView(V4.row(c, "登录至在线服务", onlineRowSub, symbol = "☁", onClick = { syncOnline() }))
+        g2.addView(V4.row(c, "登录至在线服务", onlineRowSub, symbol = "☁", onClick = {
+            if (live && synced) confirmDisconnectOnline() else loginOnlineWithWelcome()
+        }))
         g2.addView(V4.row(c, "继承至另一部设备",
             "生成二维码或写入 NFC 卡，让新设备继承此账号", symbol = "⇄", onClick = { openInheritQr() }))
         g2.addView(V4.row(c, "通行密钥（身份验证器）",
@@ -1003,6 +1005,48 @@ class AccountActivity : AppCompatActivity() {
         val ok = Account.saveAvatarFromUri(this, uri)
         Dialogs.toast(this, if (ok) "头像已更换，随时可以再换" else "图片读取失败")
         if (ok) render()
+    }
+
+    /** 已连接在线服务时点同一入口：先确认是否退出并切回本地账号。 */
+    private fun confirmDisconnectOnline() {
+        ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "当前已连接至在线服务",
+            listOf("是否退出登录并切换至本地账号？", "退出后本地账号资料与收藏保留，可随时重新登录在线服务。"),
+            listOf(
+                "退出登录" to {
+                    Prefs.setOnlineLoggedIn(false)
+                    Prefs.setOnlineToken("")
+                    Prefs.setOnlineAccount("")
+                    Prefs.setLoggedIn(true)
+                    Dialogs.toast(this, "已退出在线服务，当前使用本地账号")
+                    ServiceStatus.refresh(applicationContext, force = true) {
+                        main.post { if (!isFinishing && !isDestroyed) render() }
+                    }
+                },
+                "暂不退出" to { }
+            ))
+    }
+
+    /** 未连接时走旧版「欢迎使用在线服务」确认弹窗，确认后带加载条连接并登录。 */
+    private fun loginOnlineWithWelcome() {
+        if (syncing) return
+        if (AppState.gateBlocked("登录至在线服务", 2) != null) {
+            showSignalBlocked("登录至在线服务", 2) { loginOnlineWithWelcome() }
+            return
+        }
+        UpdateFlow.loginEntry(this) { ok ->
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (ok) {
+                    Dialogs.toast(this@AccountActivity, "已登录至在线服务")
+                    ServiceStatus.refresh(applicationContext, force = true) {
+                        main.post { if (!isFinishing && !isDestroyed && mode == "info") render() }
+                    }
+                } else {
+                    Dialogs.toast(this@AccountActivity, "当前无法连接至在线服务，已保留本地账号")
+                    if (mode == "info") render()
+                }
+            }
+        }
     }
 
     /** 在线同步：成功后马上强制重探 /health，再按实时状态重绘，不再出现「同步成功但状态行还是灰的」。 */

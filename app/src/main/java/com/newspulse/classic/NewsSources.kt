@@ -144,14 +144,22 @@ object NewsSources {
         Feed("sspai", "少数派", "https://sspai.com/feed", "科技", "domestic")
     )
 
-    /** 突发关键词：命中即归入「突发」，并从「最新」中剔除，两边不再混杂。 */
-    private val BREAK_WORDS = listOf(
-        "突发", "快讯", "紧急", "地震", "爆炸", "起火", "火灾", "坍塌", "事故",
-        "遇难", "死亡", "伤亡", "失联", "救援", "台风", "暴雨", "暴雪", "寒潮",
-        "大风", "冰雹", "预警", "应急响应", "山火", "洪水", "泥石流", "滑坡",
-        "坠毁", "袭击", "枪击", "车祸", "追尾", "踩踏", "停运", "熔断", "暴跌",
-        "暴涨", "撤离", "疏散", "疫情", "失火", "坠楼", "中毒", "溃坝", "震级"
+    /** 突发强信号：只在确实属于突发/灾害/公共安全事件时归入「突发」。 */
+    private val BREAK_STRONG = listOf(
+        "突发", "快讯", "紧急", "地震", "震级", "爆炸", "坍塌", "溃坝",
+        "遇难", "死亡", "伤亡", "失联", "救援", "山火", "洪水", "泥石流", "滑坡",
+        "坠毁", "袭击", "枪击", "踩踏", "撤离", "疏散", "应急响应", "停运", "熔断"
     )
+    /** 需要与事件强度词同时出现才判突发的弱信号，避免普通天气预报/行情稿被误归突发。 */
+    private val BREAK_WEAK = listOf(
+        "事故", "台风", "暴雨", "暴雪", "寒潮", "大风", "冰雹", "预警", "起火", "火灾",
+        "失火", "车祸", "追尾", "坠楼", "中毒", "疫情", "暴跌", "暴涨", "关闭", "中断"
+    )
+    private val BREAK_INTENSITY = listOf(
+        "突发", "紧急", "快讯", "红色预警", "橙色预警", "已致", "至少", "多人",
+        "伤亡", "遇难", "死亡", "失联", "撤离", "转移", "停运", "封闭", "中断", "暂停"
+    )
+    val BREAK_SUBS = listOf("自然灾害", "事故灾难", "公共卫生", "社会安全", "交通出行", "气象预警", "市场异动", "其他")
 
     private val CAT_WORDS: List<Pair<String, List<String>>> = listOf(
         "时政" to listOf("习近平", "李强", "赵乐际", "王沪宁", "国务院", "全国人大", "政协", "外交部", "国台办", "中央", "省委", "市委", "政策", "会议", "总书记", "白宫", "总统", "首相"),
@@ -208,8 +216,57 @@ object NewsSources {
 
     fun detectBreaking(title: String, summary: String = ""): Boolean {
         if (title.contains("演练") || title.contains("演习")) return false
-        val text = title + " " + summary.take(60)
-        return BREAK_WORDS.any { text.contains(it) }
+        val text = title + " " + summary.take(80)
+        if (BREAK_STRONG.any { text.contains(it) }) return true
+        return BREAK_WEAK.any { text.contains(it) } && BREAK_INTENSITY.any { text.contains(it) }
+    }
+
+    /** 突发内部细分：自然灾害 / 事故灾难 / 公共卫生 / 社会安全 / 交通出行 / 气象预警 / 市场异动 / 其他。 */
+    fun breakingSub(e: Entry): String {
+        val t = e.title + " " + e.summary.take(80)
+        return when {
+            listOf("地震", "震级", "洪水", "洪涝", "山火", "泥石流", "滑坡", "溃坝", "海啸", "台风").any { t.contains(it) } -> "自然灾害"
+            listOf("爆炸", "坍塌", "起火", "火灾", "失火", "坠毁", "坠楼", "中毒", "车祸", "追尾", "事故", "泄漏").any { t.contains(it) } -> "事故灾难"
+            listOf("疫情", "病毒", "流感", "疫苗", "食物中毒", "公共卫生").any { t.contains(it) } -> "公共卫生"
+            listOf("袭击", "枪击", "踩踏", "劫持", "暴力", "治安", "犯罪").any { t.contains(it) } -> "社会安全"
+            listOf("停运", "列车", "高铁", "航班", "机场", "地铁", "公交", "高速", "交通", "航线").any { t.contains(it) } -> "交通出行"
+            listOf("预警", "应急响应", "暴雨", "暴雪", "寒潮", "大风", "冰雹", "高温", "降温").any { t.contains(it) } -> "气象预警"
+            listOf("熔断", "暴跌", "暴涨", "股市", "汇市", "债市", "停牌").any { t.contains(it) } -> "市场异动"
+            else -> "其他"
+        }
+    }
+
+    /** 最新内部细分：沿用 17 个新闻分类；综合类归「其他」。 */
+    fun latestSub(e: Entry): String =
+        if (e.category.isBlank() || e.category == "综合") "其他" else e.category
+
+    fun subOf(e: Entry, filterId: String): String =
+        if (filterId == "breaking") breakingSub(e) else latestSub(e)
+
+    fun subCategories(filterId: String): List<String> =
+        listOf("全部") + if (filterId == "breaking") BREAK_SUBS else (CATEGORIES + "其他")
+
+    fun bySub(list: List<Entry>, filterId: String, sub: String): List<Entry> =
+        if (sub == "全部" || sub.isBlank()) list else list.filter { subOf(it, filterId) == sub }
+
+    /** 首页「最新」每次从不同分类轮流取，避免前 8 条全挤在同一类。 */
+    fun diverseLatest(list: List<Entry>, limit: Int = 8): List<Entry> {
+        val buckets = LinkedHashMap<String, ArrayDeque<Entry>>()
+        list.filter { !it.breaking }.forEach { e ->
+            val k = latestSub(e)
+            buckets.getOrPut(k) { ArrayDeque() }.addLast(e)
+        }
+        val out = ArrayList<Entry>()
+        while (out.size < limit) {
+            var added = false
+            for (q in buckets.values) {
+                if (q.isNotEmpty() && out.size < limit) {
+                    out.add(q.removeFirst()); added = true
+                }
+            }
+            if (!added) break
+        }
+        return out
     }
 
     // ---------- 聚合抓取 ----------
@@ -332,13 +389,15 @@ object NewsSources {
     fun domestic(onDone: (List<Entry>, String) -> Unit) =
         all(false) { l, s ->
             val f = l.filter { it.region == "domestic" && it.source != "拾闻演示源" && it.source != "拾闻" }
-            onDone(f.ifEmpty { fallbackDemo("国内") }, if (f.isEmpty()) "$s · 无国内条目" else s)
+            // 4.0.16：不再塞预载演示新闻；离线/无服务器时只保留上次真实缓存，没有就明确为空
+            onDone(f, if (f.isEmpty()) "当前无法连接在线服务，且没有本地缓存" else s)
         }
 
     fun world(onDone: (List<Entry>, String) -> Unit) =
         all(false) { l, s ->
             val f = l.filter { it.region == "world" && it.source != "拾闻演示源" && it.source != "拾闻" }
-            onDone(f.ifEmpty { fallbackDemo("国际") }, if (f.isEmpty()) "$s · 无国际条目" else s)
+            // 4.0.16：同上，不预载演示内容
+            onDone(f, if (f.isEmpty()) "当前无法连接在线服务，且没有本地缓存" else s)
         }
 
     fun byCategory(list: List<Entry>, cat: String): List<Entry> =

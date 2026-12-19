@@ -36,22 +36,20 @@ object VideoSources {
     private const val CACHE_KEY = "v5_video_cache"
     private const val CACHE_AT = "v5_video_cache_at"
 
-    private fun defaults(): List<Src> = listOf(
-        Src("历史节目 · 演示源", "local://demo/history"),
-        Src("架空城市频道 · 本地占位", "local://demo/fantasy")
-    )
-
     fun all(): List<Src> {
         val raw = Prefs.videoSources()
-        if (raw.isBlank() || raw == "[]") return defaults()
+        if (raw.isBlank() || raw == "[]") return emptyList()
         return try {
             val a = JSONArray(raw)
-            (0 until a.length()).map {
-                val o = a.optJSONObject(it) ?: JSONObject()
-                Src(o.optString("name"), o.optString("url"))
+            (0 until a.length()).mapNotNull {
+                val o = a.optJSONObject(it) ?: return@mapNotNull null
+                val name = o.optString("name").trim()
+                val url = o.optString("url").trim()
+                if (name.isBlank() || url.isBlank() || url.startsWith("local://")) null
+                else Src(name, url)
             }
         } catch (_: Exception) {
-            defaults()
+            emptyList()
         }
     }
 
@@ -162,12 +160,18 @@ object VideoSources {
 
     /** 解析视频页里的 mp4 / m3u8 地址。 */
     fun resolve(pageUrl: String, onDone: (String?) -> Unit) {
-        if (pageUrl.startsWith("local://") || pageUrl.startsWith("http") && pageUrl.endsWith(".mp4")) {
-            onDone(pageUrl); return
+        val clean = pageUrl.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            // local:// / demo:// / 空链接都不算可播放源，交给调用方弹第三方或无源提示
+            onDone(null); return
+        }
+        if (clean.endsWith(".mp4") || clean.endsWith(".m3u8") ||
+            clean.contains(".mp4?") || clean.contains(".m3u8?")) {
+            onDone(clean); return
         }
         Thread {
             val found = try {
-                val req = Request.Builder().url(pageUrl)
+                val req = Request.Builder().url(clean)
                     .header("User-Agent", NewsSources.UA)
                     .build()
                 client.newCall(req).execute().use { resp ->
@@ -177,7 +181,7 @@ object VideoSources {
                     }
                 }
             } catch (t: Throwable) {
-                DebugLog.e("VIDEO", "解析视频页失败 $pageUrl", t)
+                DebugLog.e("VIDEO", "解析视频页失败 $clean", t)
                 null
             }
             main.post { onDone(found) }
@@ -194,23 +198,14 @@ object VideoSources {
             ?: all.first()
     }
 
-    /** 视频页「往期节目」用：真实条目优先，没有才用本地占位。 */
-    fun entries(): List<Entry> {
-        val real = cached()
-        if (real.isNotEmpty()) return real.take(12)
-        val out = ArrayList<Entry>()
-        all().forEachIndexed { si, s ->
-            for (i in 1..2) {
-                out.add(Entry(
-                    id = "vsrc:$si:$i",
-                    title = "${s.name} · 第 $i 期",
-                    summary = "视频源占位，接入公开节目单后替换",
-                    source = s.name,
-                    date = "—",
-                    link = s.url
-                ))
-            }
-        }
-        return out.take(6)
+    /** 往期节目只返回真实抓取到的公开视频，不再预载演示占位。 */
+    fun entries(): List<Entry> = cached().filter { it.link.startsWith("http") }.take(12)
+
+    /** 相关推荐只从真实条目里选，排除当前节目。 */
+    fun related(currentTitle: String, limit: Int = 3): List<Entry> {
+        val key = currentTitle.trim()
+        return cached().filter {
+            it.link.startsWith("http") && it.title.trim() != key
+        }.take(limit)
     }
 }

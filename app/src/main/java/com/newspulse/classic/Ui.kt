@@ -180,6 +180,8 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
         text = s
         setTextColor(color)
         setGravity(gravity)
+        // 固定高度胶囊/按钮里去掉字体上下留白，文字垂直居中，不再整体偏上
+        includeFontPadding = false
         // 全部文字统一过这一层：字号倍率 / 最小字号 / 真粗体 / 行距 /
         // 强制不透明高对比 / 自动补完整朗读描述。三种界面形态一次覆盖。
         A11y.styleText(this, size, bold)
@@ -514,13 +516,13 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
             layoutParams = LinearLayout.LayoutParams(dp(c, 4), dp(c, 19))
         }
         addView(bar)
-        val t = text(c, title, 18f, TEXT, true)
+        val t = text(c, title, 18f, TEXT, true, Gravity.CENTER_VERTICAL)
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         lp.setMargins(dp(c, 9), 0, 0, 0)
         t.layoutParams = lp
         addView(t)
         if (more.isNotBlank() && onMore != null) {
-            addView(text(c, "$more ›", 12.5f, ACCENT).apply {
+            addView(text(c, "$more ›", 12.5f, ACCENT, false, Gravity.CENTER_VERTICAL).apply {
                 setPadding(dp(c, 8), dp(c, 6), 0, dp(c, 6))
                 isClickable = true; isFocusable = true
                 setOnClickListener { Motion.pop(this); onMore() }
@@ -609,7 +611,10 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
         val right = vertical(c).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             addView(text(c, e.title, 15.5f, TEXT, true).apply { maxLines = 2 })
-            val meta = (if (e.breaking) "突发 · " else "") + e.source + "  ·  " + e.date
+            val meta = if (e.breaking)
+                "突发 · " + NewsSources.breakingSub(e) + " · " + e.source + "  ·  " + e.date
+            else
+                NewsSources.latestSub(e) + " · " + e.source + "  ·  " + e.date
             val m = text(c, meta, 11.5f, if (e.breaking) DANGER else SUB)
             val mlp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,

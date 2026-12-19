@@ -233,8 +233,10 @@ object UpdateFlow {
                 }
                 Prefs.setOnlineLoggedIn(true)
                 Prefs.setOnlineToken(r.token)
-                Prefs.setOnlineAccount(r.account)
-                Prefs.setNick(account)
+                val shownAccount = r.account.trim().takeUnless { it.equals("user", true) }.orEmpty().ifBlank { account }
+                Prefs.setOnlineAccount(shownAccount)
+                if (Prefs.displayNick().isBlank()) Prefs.setDisplayNick(shownAccount)
+                Prefs.setNick(account.ifBlank { shownAccount })
                 if (Prefs.accName().isBlank()) Prefs.setAccName(account)
                 if (Prefs.accAccount().isBlank()) Prefs.setAccAccount(
                     "NP" + (100000 + (account.hashCode() and 0x7FFFFFFF) % 900000).toString()
@@ -305,9 +307,10 @@ object UpdateFlow {
             if (r.ok) {
                 Prefs.setOnlineLoggedIn(true)
                 Prefs.setOnlineToken(r.token)
-                Prefs.setOnlineAccount(r.account.ifBlank { n })
+                val shown = r.account.trim().takeUnless { it.equals("user", true) }.orEmpty().ifBlank { n }
+                Prefs.setOnlineAccount(shown)
                 Prefs.setLoggedIn(true)
-                val nick = Prefs.displayNick().ifBlank { Prefs.nickname() }.ifBlank { n }
+                val nick = Prefs.displayNick().ifBlank { Prefs.nickname() }.ifBlank { shown }
                 OnlineService.syncProfile(c, nick) { _ -> onDone(true) }
             } else {
                 PendingUpload.mark(c, n)

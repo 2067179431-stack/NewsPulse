@@ -85,12 +85,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             kind == "keyword" -> showKeywords()
             kind.startsWith("keyword:") -> showKeywordList(kind.removePrefix("keyword:"))
             kind == "notificationSettings" -> showNotifySettings()
-            kind == "video" -> showSimpleEntries(VideoSources.entries()) { e ->
-                val i = Intent(this, PlayerActivity::class.java)
-                i.putExtra("url", "demo://video"); i.putExtra("audio", false)
-                i.putExtra("name", e.title); i.putExtra("ui_mode", "normal")
-                startActivity(i)
-            }
+            kind == "video" -> showVideoList()
             kind == "tip" -> showSimpleEntries(NewsSources.tip()) { e -> openEntry(e) }
             kind == "live" -> showSimpleEntries(NewsSources.live()) { e -> openEntry(e) }
             kind == "virtual" -> showVirtualList()
@@ -224,8 +219,13 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
 
         paintCat = {
             catHolder.removeAllViews()
-            if (!isCat && (filterId == "domestic" || filterId == "world")) {
-                val cats = listOf("全部") + NewsSources.CATEGORIES
+            val cats: List<String>? = when {
+                isCat -> null
+                filterId == "domestic" || filterId == "world" -> listOf("全部") + NewsSources.CATEGORIES
+                filterId == "breaking" || filterId == "latest" -> NewsSources.subCategories(filterId)
+                else -> null
+            }
+            if (cats != null) {
                 catHolder.addView(V4.chipRow(this, cats, category) { picked ->
                     category = picked; limit = 12; paintCat(); paintList()
                 }.apply {
@@ -243,7 +243,11 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
                 filterId == "world" -> l.filter { it.region == "world" && it.source != "拾闻演示源" && it.source != "拾闻" }
                 else -> l.filter { !it.breaking }
             }
-            return NewsSources.byCategory(base, category)
+            return when {
+                isCat -> base
+                filterId == "latest" || filterId == "breaking" -> NewsSources.bySub(base, filterId, category)
+                else -> NewsSources.byCategory(base, category)
+            }
         }
 
         paintList = {
@@ -513,6 +517,55 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             }
         }
         refresher?.invoke()
+    }
+
+    private fun showVideoList() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+        val noteView = Ui.text(c, "正在获取公开视频源…", 11.5f, Ui.MUTED, false, Gravity.CENTER).apply {
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 6))
+        }
+        val box = Ui.vertical(c)
+        root.addView(noteView)
+        root.addView(box)
+        fun paint(list: List<Entry>, msg: String) {
+            box.removeAllViews()
+            if (list.isEmpty()) {
+                box.addView(Ui.text(c, "暂时没有获取到公开视频源，请检查网络后刷新。", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(Ui.dp(c, 16), Ui.dp(c, 28), Ui.dp(c, 16), Ui.dp(c, 28))
+                })
+            }
+            list.take(24).forEach { e ->
+                box.addView(Ui.newsRow(c, e) {
+                    if (!it.link.startsWith("http")) { note("该条目没有可用的视频源"); return@newsRow }
+                    note("正在获取视频源…")
+                    val handle = ProgressCard.show(this, "正在获取视频源…", listOf("正在解析：${it.title}"))
+                    VideoSources.resolve(it.link) { media ->
+                        handle.dismiss()
+                        if (media.isNullOrBlank()) {
+                            note("当前视频没有站内视频源，需要前往第三方应用打开")
+                            ThirdPartyVideo.confirmOpen(this, it.link)
+                            return@resolve
+                        }
+                        val i = Intent(this, PlayerActivity::class.java)
+                        i.putExtra("url", media)
+                        i.putExtra("name", it.title)
+                        i.putExtra("link", it.link)
+                        i.putExtra("stream", "video")
+                        try { startActivity(i) } catch (t: Throwable) { note("播放器打不开：" + (t.message ?: "未知错误")) }
+                    }
+                })
+            }
+            noteView.text = msg + if (list.isNotEmpty()) " · 共 ${list.size} 条" else ""
+        }
+        fun load(force: Boolean) {
+            val old = VideoSources.entries()
+            if (old.isNotEmpty()) paint(old, "本地缓存 · " + VideoSources.cacheAgeText())
+            VideoSources.pull(force) { list, msg -> paint(list, msg) }
+        }
+        refresher = { load(true) }
+        load(false)
+        bodyHost.addView(Ui.scroll(c, root))
     }
 
     private fun openEntry(e: Entry) {

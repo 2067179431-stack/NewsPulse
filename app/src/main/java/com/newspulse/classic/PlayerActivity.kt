@@ -858,46 +858,66 @@ class PlayerActivity : AppCompatActivity() {
         })
         content.addView(info)
 
-        // 相关视频
-        content.addView(Ui.section(c, "相关视频"), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, Ui.dp(c, 6), 0, 0) })
-        val rel = V4.card(c, 2, 12, 4)
-        val entries = VideoSources.entries().take(3)
-        entries.forEachIndexed { i, e ->
-            val row = Ui.horizontal(c).apply {
-                setPadding(Ui.dp(c, 10), Ui.dp(c, 9), Ui.dp(c, 10), Ui.dp(c, 9))
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true; isFocusable = true
-                setOnClickListener { v ->
-                    Motion.pop(v)
-                    val j = Intent(this@PlayerActivity, PlayerActivity::class.java)
-                    j.putExtra("url", "demo://video")
-                    j.putExtra("audio", false)
-                    j.putExtra("name", e.title)
-                    j.putExtra("ui_mode", "normal")
-                    startActivity(j)
-                    finish()
+        // 相关视频：只列真实抓取到的公开视频，点进去先提示“正在获取视频源”，无源走第三方确认
+        val entries = if (isDemo) emptyList() else VideoSources.related(name, 3)
+        if (entries.isNotEmpty()) {
+            content.addView(Ui.section(c, "相关视频"), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, Ui.dp(c, 6), 0, 0) })
+            val rel = V4.card(c, 2, 12, 4)
+            entries.forEachIndexed { i, e ->
+                val row = Ui.horizontal(c).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    setPadding(Ui.dp(c, 10), Ui.dp(c, 9), Ui.dp(c, 10), Ui.dp(c, 9))
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true; isFocusable = true
+                    setOnClickListener { v ->
+                        Motion.pop(v)
+                        if (!e.link.startsWith("http")) { showHint("该条目没有可用的视频源"); return@setOnClickListener }
+                        showHint("正在获取视频源…")
+                        val handle = ProgressCard.show(this@PlayerActivity, "正在获取视频源…",
+                            listOf("正在解析：${e.title}"))
+                        VideoSources.resolve(e.link) { media ->
+                            handle.dismiss()
+                            if (media.isNullOrBlank()) {
+                                showHint("当前视频没有站内视频源，需要前往第三方应用打开")
+                                ThirdPartyVideo.confirmOpen(this@PlayerActivity, e.link)
+                                return@resolve
+                            }
+                            val j = Intent(this@PlayerActivity, PlayerActivity::class.java)
+                            j.putExtra("url", media)
+                            j.putExtra("link", e.link)
+                            j.putExtra("audio", false)
+                            j.putExtra("stream", "video")
+                            j.putExtra("name", e.title)
+                            j.putExtra("ui_mode", "normal")
+                            startActivity(j)
+                            finish()
+                        }
+                    }
                 }
-            }
-            row.addView(Ui.text(c, "▶", 16f, Ui.WHITE, true, Gravity.CENTER).apply {
-                background = Ui.shape(c, Ui.accentFill, 0, 8)
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 78), Ui.dp(c, 48)).apply {
-                    setMargins(0, 0, Ui.dp(c, 10), 0)
+                row.addView(Ui.text(c, "▶", 16f, Ui.WHITE, true, Gravity.CENTER).apply {
+                    background = Ui.shape(c, Ui.accentFill, 0, 8)
+                    layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 78), Ui.dp(c, 48)).apply {
+                        setMargins(0, 0, Ui.dp(c, 10), 0)
+                    }
+                })
+                val col = Ui.vertical(c).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    gravity = Gravity.CENTER_VERTICAL
                 }
-            })
-            val col = Ui.vertical(c).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                col.addView(Ui.text(c, e.title, 14f, Ui.TEXT, true))
+                col.addView(Ui.text(c, e.source + if (e.date.isNotBlank()) " · ${e.date}" else "", 11.5f, Ui.SUB).apply {
+                    setPadding(0, Ui.dp(c, 4), 0, 0)
+                })
+                row.addView(col)
+                rel.addView(row)
+                if (i < entries.lastIndex) rel.addView(Ui.divider(c))
             }
-            col.addView(Ui.text(c, e.title, 14f, Ui.TEXT, true))
-            col.addView(Ui.text(c, e.source + " · 本地演示", 11.5f, Ui.SUB).apply {
-                setPadding(0, Ui.dp(c, 4), 0, 0)
-            })
-            row.addView(col)
-            rel.addView(row)
-            if (i < entries.lastIndex) rel.addView(Ui.divider(c))
+            content.addView(rel)
         }
-        content.addView(rel)
 
         val sv = Ui.scroll(c, content)
         sv.layoutParams = LinearLayout.LayoutParams(
@@ -986,12 +1006,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchAudioChannel(delta: Int) {
-        val list = LiveSources.audio()
+        // 4.0.16：只切真正启用的广播频道，绝不把「暂未接入」占位或 demo:// 本地演示当下一台
+        val list = LiveSources.audio().filter {
+            it.enabled && it.name != "暂未接入" && it.lanUrl.isNotBlank()
+        }
         if (list.size <= 1) {
-            // 单频道或本地演示：上一首回到开头，下一首提示已到末尾
-            val mp = player
-            if (delta < 0 && mp != null && prepared) {
-                try { mp.seekTo(0); if (!playing) { mp.start(); playing = true; updatePlayUi() } } catch (_: Exception) { }
+            val p = exo
+            if (delta < 0 && p != null && prepared) {
+                try { p.seekTo(0); if (!p.isPlaying) p.play(); playing = true; updatePlayUi() } catch (_: Exception) { }
                 showHint("已回到开头")
             } else showHint("暂时没有更多广播频道")
             return
@@ -999,11 +1021,15 @@ class PlayerActivity : AppCompatActivity() {
         val cur = list.indexOfFirst { it.id == channelId || it.name == name }.let { if (it < 0) 0 else it }
         val next = ((cur + delta) % list.size + list.size) % list.size
         val ch = list[next]
-        val canLive = NetEnv.current.canPlay && ch.enabled && ch.lanUrl.isNotBlank()
-        // 4.0.13：先停掉旧音频再切频道，避免旧页面 onDestroy 因「后台续播」分支保留播放器导致双声。
+        if (!NetEnv.current.canPlay || ch.lanUrl.isBlank()) {
+            ChoiceCard.show(this, SelfCheck.LEVEL_YELLOW, "当前无法切换广播频道",
+                listOf("该频道需要连接内网才能收听。", "当前网络：${NetEnv.current.label} · ${NetEnv.current.blockReason}"),
+                listOf("知道了" to { }))
+            return
+        }
         try { playing = false; releasePlayer() } catch (_: Exception) { }
         val j = Intent(this, PlayerActivity::class.java)
-        j.putExtra("url", if (canLive) ch.lanUrl else "demo://audio")
+        j.putExtra("url", ch.lanUrl)
         j.putExtra("audio", true)
         j.putExtra("name", ch.name)
         j.putExtra("channel_id", ch.id)
@@ -2385,47 +2411,60 @@ class PlayerActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         releasePlayer()
         try {
-            val mp = MediaPlayer()
-            player = mp
-            PlaybackBus.attach(mp)
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            mp.setDataSource(dataSource())
-            mp.setOnInfoListener { _, what, _ -> onInfo(what) }
-            mp.setOnPreparedListener {
-                prepared = true
-                preparedAt = System.currentTimeMillis()
-                if (buffering) showBuffering(false)
-                else setStatus(if (isDemo) "本地演示 · 正在播放" else "广播流 · 正在收听", true)
-                try { timeTotal?.text = " / " + formatTime(it.duration) } catch (_: Exception) { }
-                startPlayMotion()
-                playing = true
-                updatePlayUi()
-                startProgressTicker()
-                it.start()
-                bindAudioFocus()
-            }
-            mp.setOnCompletionListener { finishPlayback() }
-            mp.setOnErrorListener { _, what, extra ->
-                Motion.killAll(bufAnims)
-                playing = false
-                prepared = false
-                updatePlayUi()
-                val attempt = ++retryCount
-                if (attempt <= 2) {
-                    setStatus("广播流 · 连接失败，正在自动重试（第 $attempt 次）…", false)
-                    main.postDelayed({ if (audio && !isFinishing && !isDestroyed) startAudio() }, 1000L)
-                } else {
-                    setStatus("广播流 · 解码失败（$what），请用其他应用打开", false)
-                    showHint("无法播放该音频（$what/$extra），可点右上角菜单用其他应用打开。")
+            // 4.0.16：音频改用 ExoPlayer（与视频同一解码内核），切视频→音频不再因系统 MediaPlayer 解 HLS 崩溃
+            val p = ExoPlayer.Builder(this).build()
+            exo = p
+            usingVlc = false
+            vodMode = true
+            prepared = false
+            playing = false
+            p.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    when (state) {
+                        Player.STATE_BUFFERING -> showBuffering(true)
+                        Player.STATE_READY -> {
+                            showBuffering(false)
+                            prepared = true
+                            playing = p.isPlaying
+                            preparedAt = System.currentTimeMillis()
+                            val d = p.duration
+                            if (d > 0) timeTotal?.text = " / " + formatTime(d.toInt())
+                            setStatus(if (isDemo) "本地演示 · 正在播放" else "广播流 · 正在收听", true)
+                            startPlayMotion()
+                            updatePlayUi()
+                            startProgressTicker()
+                            bindAudioFocus()
+                        }
+                        Player.STATE_ENDED -> finishPlayback()
+                        else -> { }
+                    }
                 }
-                true
-            }
-            mp.prepareAsync()
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    playing = isPlaying
+                    if (prepared) updatePlayUi()
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    Motion.killAll(bufAnims)
+                    showBuffering(false)
+                    prepared = false
+                    playing = false
+                    updatePlayUi()
+                    val attempt = ++retryCount
+                    if (attempt <= 2) {
+                        setStatus("广播流 · 连接失败，正在自动重试（第 $attempt 次）…", false)
+                        main.postDelayed({ if (audio && !isFinishing && !isDestroyed) startAudio() }, 1000L)
+                    } else {
+                        setStatus("广播流 · 解码失败，请用其他应用打开", false)
+                        showHint("无法播放该音频，可点右上角菜单用其他应用打开。")
+                    }
+                }
+            })
+            val uri = if (isDemo || url.startsWith("file://")) Uri.fromFile(java.io.File(dataSource()))
+            else Uri.parse(url)
+            p.setMediaItem(MediaItem.fromUri(uri))
+            setStatus(if (isDemo) "正在加载本地演示音频…" else "正在连接广播流…", false)
+            p.prepare()
+            p.playWhenReady = true
         } catch (t: Throwable) {
             playing = false
             prepared = false

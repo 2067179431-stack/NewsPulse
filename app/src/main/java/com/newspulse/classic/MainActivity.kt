@@ -372,13 +372,14 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         val snap = ServiceStatus.current
         val bars = AppState.signalBars()
         val text: String
+        var severe = false
         when {
-            !AppState.online -> text = "注意：当前处于离线模式，部分功能将不可用，请您留意"
-            AppState.degrade -> text = SelfCheck.TXT_DEGRADE
-            snap.checked && snap.service && bars == 2 ->
-                text = "注意：当前信号两格，部分在线功能受限（账号继承、通行密钥、账号改名、在线更新），请您留意"
-            snap.checked && snap.service && bars == 1 ->
-                text = "注意：当前信号一格，仅基础功能可用（本地浏览、收藏、设置与本地账号），内网直播不受影响"
+            !AppState.online -> { text = "当前无法连接至在线服务 · 已进入离线模式"; severe = true }
+            AppState.degrade -> text = "部分功能暂不可用 · 已进入降级模式"
+            snap.checked && snap.service && bars == 2 -> text = "在线服务部分功能受限 · 内网直播不受影响"
+            snap.checked && snap.service && bars == 1 -> {
+                text = "当前无法连接至在线服务 · 仅基础功能可用，内网直播不受影响"; severe = true
+            }
             else -> text = ""
         }
         if (text.isEmpty()) {
@@ -389,7 +390,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
             return
         }
         warnBar.text = text
-        warnBar.background = Ui.shape(this, 0xFFF3BE3F.toInt(), 0, 0)
+        warnBar.setTextColor(if (severe) Ui.WHITE else 0xFF3B2A00.toInt())
+        warnBar.background = Ui.shape(this, if (severe) 0xFFD64545.toInt() else 0xFFF3BE3F.toInt(), 0, 0)
         warnBar.contentDescription = text
         if (!warnShowing) {
             warnShowing = true

@@ -136,9 +136,17 @@ object HomePages {
         val c = h.ctx()
         val canLive = NetEnv.current.canPlay && ch.enabled && ch.lanUrl.isNotBlank()
         val audio = ch.kind == LiveSources.Kind.AUDIO
-        val url = if (canLive) ch.lanUrl else if (audio) "demo://audio" else "demo://video"
+        if (!canLive) {
+            // 4.0.16：不再自动回退 demo:// 本地演示，连不上内网就明确提示
+            val act = c as? Activity
+            if (act != null) ChoiceCard.show(act, SelfCheck.LEVEL_YELLOW, "当前无法播放内网直播",
+                listOf("内网直播需要连接内网或在线服务。", "当前网络：${NetEnv.current.label} · ${NetEnv.current.blockReason}", "本地浏览、收藏与设置不受影响。"),
+                listOf("知道了" to { }))
+            else h.note("当前无法播放内网直播，请先连接内网")
+            return
+        }
         val i = Intent(c, PlayerActivity::class.java)
-        i.putExtra("url", url)
+        i.putExtra("url", ch.lanUrl)
         i.putExtra("audio", audio)
         i.putExtra("name", ch.name)
         i.putExtra("channel_id", ch.id)
@@ -149,18 +157,26 @@ object HomePages {
     /** 解析视频页里的 mp4 后进播放器；解析不到就明确说，不假装能播。 */
     private fun playVideoEntry(h: Host, e: Entry) {
         val c = h.ctx()
-        h.note("正在解析视频地址…")
+        if (!e.link.startsWith("http")) {
+            h.note("该条目没有可用的视频源")
+            return
+        }
+        val act = c as? Activity
+        val handle = if (act != null && !act.isFinishing)
+            ProgressCard.show(act, "正在获取视频源…", listOf("正在解析：${e.title}"))
+        else null
+        h.note("正在获取视频源…")
         VideoSources.resolve(e.link) { media ->
+            handle?.dismiss()
             if (media.isNullOrBlank()) {
-                // 4.0.12：抓取渠道视频无站内视频源时，弹窗让用户选「不前往 / 前往」第三方应用
                 h.note("当前视频没有站内视频源，需要前往第三方应用打开")
-                val act = c as? Activity
-                if (act != null) ThirdPartyVideo.confirmOpen(act, e.link)
+                if (act != null && !act.isFinishing) ThirdPartyVideo.confirmOpen(act, e.link)
                 return@resolve
             }
             val i = Intent(c, PlayerActivity::class.java)
             i.putExtra("url", media)
             i.putExtra("name", e.title)
+            i.putExtra("link", e.link)
             i.putExtra("stream", "video")
             try { c.startActivity(i) } catch (t: Throwable) {
                 h.note("播放器打不开：" + (t.message ?: "未知错误"))
@@ -276,7 +292,7 @@ object HomePages {
                 ticker.submit(tickItems)
             }
             fillEntries(c, brkBox, brk.take(3), h, "当前没有突发，下面先看最新新闻。")
-            fillEntries(c, latestBox, latest.take(8), h, "暂时没有最新新闻，下拉刷新试试。")
+            fillEntries(c, latestBox, NewsSources.diverseLatest(list, 8), h, "暂时没有最新新闻，下拉刷新试试。")
             fillEntries(c, domBox, dom.take(4), h, "暂无国内条目，下拉刷新试试。")
             fillEntries(c, worldBox, world.take(4), h, "暂无国外条目，下拉刷新试试。")
             if (first) {
@@ -449,16 +465,12 @@ object HomePages {
                 })
             }
             sel.take(20).forEach { e ->
-                val isReal = e.link.startsWith("http")
                 val tag = catOf(e)
                 pastBox.addView(cardRow(c, "▶", Ui.PURPLE, e.title,
-                    (if (isReal) "视频回顾 · " else "占位 · ") + e.source + " · " + tag +
+                    "视频回顾 · " + e.source + " · " + tag +
                         (if (e.date.isNotBlank() && e.date != "—") " · ${e.date}" else ""),
-                    if (isReal) "播放" else "占位", if (isReal) Ui.ACCENT else Ui.MUTED
-                ) {
-                    if (!isReal) { h.note("该条目是本地占位，等视频源抓到真实节目后会替换"); return@cardRow }
-                    playVideoEntry(h, e)
-                })
+                    "播放", Ui.ACCENT
+                ) { playVideoEntry(h, e) })
             }
         }
 
@@ -509,7 +521,7 @@ object HomePages {
                         else -> "视频直播 · 自定义源"
                     }
                     liveBox.addView(cardRow(c, "▣", 0xFF22D3EE.toInt(), ch.name, sub,
-                        rightText = when { !canLive -> "本地演示"; else -> "ON AIR" },
+                        rightText = when { !canLive -> "需连接内网"; else -> "ON AIR" },
                         rightColor = if (canLive) Ui.DANGER else Ui.SUB
                     ) { openPlayer(h, ch) })
                 }
@@ -556,12 +568,12 @@ object HomePages {
             list.forEach { ch ->
                 val canLive = NetEnv.current.canPlay && ch.lanUrl.isNotBlank()
                 box.addView(cardRow(c, "♫", Ui.ACCENT, ch.name, "广播流 · 内网优先",
-                    rightText = if (canLive) "直播中" else "本地演示",
+                    rightText = if (canLive) "直播中" else "需连接内网",
                     rightColor = if (canLive) Ui.DANGER else Ui.SUB
                 ) { openPlayer(h, ch) })
             }
             note.text = if (NetEnv.current.canPlay) "广播流可用 · 点击频道进入音频播放器"
-            else "当前不可播放内网广播，点击频道将播放本地演示音频"
+            else "当前无法连接内网广播，请连接内网后再试"
         }
         root.addView(note.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -601,7 +613,7 @@ object HomePages {
                 val row = cardRow(c, if (audio) "♫" else "▣",
                     if (audio) Ui.ACCENT else 0xFF22D3EE.toInt(),
                     ch.name, sub,
-                    rightText = if (env.canPlay) (if (audio) "直播中" else "测试") else "本地演示",
+                    rightText = if (env.canPlay) (if (audio) "直播中" else "测试") else "需连接内网",
                     rightColor = if (env.canPlay) Ui.DANGER else Ui.SUB
                 ) { openPlayer(h, ch) }
                 row.setOnLongClickListener {
@@ -615,7 +627,7 @@ object HomePages {
             note.text = if (env.canPlay)
                 "网络情况：${env.label} · 连接方式 ${env.connectLabel} · 可播放内网直播源"
             else
-                "网络情况：${env.label} · ${env.blockReason} · 点频道将播放本地演示音视频"
+                "网络情况：${env.label} · ${env.blockReason} · 连接内网后可播放直播"
         }
 
         val audioN = LiveSources.all().count { it.enabled && it.name != "暂未接入" && it.kind == LiveSources.Kind.AUDIO }

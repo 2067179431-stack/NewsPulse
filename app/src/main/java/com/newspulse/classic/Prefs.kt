@@ -121,11 +121,16 @@ object Prefs {
     fun setWapiManual(v: Boolean) = put("wapi_manual", v)
 
     // 离线账号
-    fun nickname(): String = str("nick", "")
-    fun setNick(value: String) = put("nick", value)
+    private fun cleanName(raw: String): String {
+        val t = raw.trim()
+        // 旧安装包/系统自动填充会留下占位词 "user"，不能拿它冒充真实账号名
+        return if (t.equals("user", ignoreCase = true)) "" else t
+    }
+    fun nickname(): String = cleanName(str("nick", ""))
+    fun setNick(value: String) = put("nick", cleanName(value))
     /** v3.8.30 显示昵称与登录标识分离：改昵称不影响账号 / 用户名 / UUID 登录。 */
-    fun displayNick(): String = str("display_nick", "")
-    fun setDisplayNick(value: String) = put("display_nick", value.trim())
+    fun displayNick(): String = cleanName(str("display_nick", ""))
+    fun setDisplayNick(value: String) = put("display_nick", cleanName(value))
     fun signature(): String = str("sign", DEFAULT_SIGN)
     fun setSign(value: String) = put("sign", value)
     fun isOfflineLogin(): Boolean = nickname().isNotBlank()
@@ -170,8 +175,8 @@ object Prefs {
     fun setDemo(value: Boolean) = put("demo", value)
 
     // ---------- 本地账号（只存摘要，不存明文密码；连上服务器可上传为在线账号） ----------
-    fun accName(): String = str("acc_name", "")
-    fun setAccName(value: String) = put("acc_name", value.trim())
+    fun accName(): String = cleanName(str("acc_name", ""))
+    fun setAccName(value: String) = put("acc_name", cleanName(value))
     fun accAccount(): String = str("acc_account", "")
     fun setAccAccount(value: String) = put("acc_account", value.trim())
     fun accPassHash(): String = str("acc_pass_hash", "")
@@ -202,8 +207,8 @@ object Prefs {
     fun onlineToken(): String = str("online_token", "")
     fun setOnlineToken(value: String) = put("online_token", value)
     /** v3.8.30 在线账号名：与本地账号分开存，账户信息页两路都能读。 */
-    fun onlineAccount(): String = str("online_account", "")
-    fun setOnlineAccount(value: String) = put("online_account", value.trim())
+    fun onlineAccount(): String = cleanName(str("online_account", ""))
+    fun setOnlineAccount(value: String) = put("online_account", cleanName(value))
 
     // v3.8.30 服务端下发策略：信号条实时采样周期、账号编号限次。
     fun signalIntervalMs(): Long = sp.getLong("signal_interval_ms", 8_000L)

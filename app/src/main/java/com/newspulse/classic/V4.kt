@@ -132,6 +132,10 @@ object V4 {
         symbolColor: Int = Ui.ACCENT, rightText: String = "", danger: Boolean = false,
         onClick: (() -> Unit)? = null
     ): LinearLayout = Ui.horizontal(c).apply {
+        // 行必须占满卡片宽度，否则右侧空白区点不到，像按钮失灵
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        )
         setPadding(Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12))
         minimumHeight = Ui.dp(c, 54)
         isClickable = onClick != null
@@ -145,8 +149,10 @@ object V4 {
         }
         val col = Ui.vertical(c).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            gravity = Gravity.CENTER_VERTICAL
         }
-        col.addView(Ui.text(c, title, 15.5f, if (danger) Ui.DANGER else Ui.TEXT, true))
+        col.addView(Ui.text(c, title, 15.5f, if (danger) Ui.DANGER else Ui.TEXT, true,
+            Gravity.CENTER_VERTICAL))
         if (sub.isNotBlank()) {
             col.addView(Ui.text(c, sub, 11.5f, Ui.SUB).apply {
                 val lp = LinearLayout.LayoutParams(
@@ -157,7 +163,8 @@ object V4 {
         }
         addView(col)
         if (rightText.isNotBlank()) {
-            addView(Ui.text(c, rightText, 12.5f, if (danger) Ui.DANGER else Ui.SUB).apply {
+            addView(Ui.text(c, rightText, 12.5f, if (danger) Ui.DANGER else Ui.SUB, false,
+                Gravity.CENTER_VERTICAL).apply {
                 setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 4), 0)
             })
         }

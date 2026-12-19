@@ -29,10 +29,11 @@ object Account {
      */
     fun displayName(): String = when {
         !isLoggedIn() -> "Guest"
-        // v3.8.34：昵称是独立显示字段，在线登录也优先显示它，
-        // 在线账号名单独一行展示，不再把用户刚改的昵称盖掉。
+        // 4.0.16：注册后上传在线服务，显示名始终回到真实账号/昵称；
+        // display_nick 的旧占位值 cleanName 已清理，绝不再把 "user" 当账号名。
         Prefs.displayNick().isNotBlank() -> Prefs.displayNick()
-        isOnline() -> Prefs.onlineAccount().ifBlank { localDisplayName() }
+        isOnline() && Prefs.onlineAccount().isNotBlank() ->
+            Prefs.onlineAccount().ifBlank { localDisplayName() }
         else -> localDisplayName()
     }
     /** 本地那一路：优先显示昵称，再退回登录用户名，再退回老数据。 */
