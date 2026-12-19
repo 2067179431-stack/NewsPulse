@@ -43,11 +43,19 @@ object UpdateFlow {
         val h = ProgressCard.show(a, MSG_CHECKING,
             listOf("正在检查更新中，请稍候。",
                    "先看服务器后台有没有发新包，再比对当前已装版本。"))
-        OnlineService.probe(a) probe@{ online ->
-            if (!online) {
+        ServiceStatus.refresh(a, force = true) { snap ->
+            if (!snap.checked || !snap.service) {
                 h.finish("无法连接至在线服务", E_CONNECT,
                     listOf("请检查在线服务是否开启或被 DNS 拦截。", "也可以改用「本地更新」。"))
-                return@probe
+                return@refresh
+            }
+            val blocked = AppState.gateBlocked("在线检查更新", 3)
+            if (blocked != null) {
+                h.dismiss()
+                ChoiceCard.show(a, SelfCheck.LEVEL_BLUE, "当前信号受限，检查更新暂不可用",
+                    listOf(blocked, snap.signalNote, snap.serviceNote),
+                    listOf("知道了" to { }))
+                return@refresh
             }
             flushPending(a)
             OnlineService.checkUpdate(a) check@{ info ->
@@ -186,22 +194,40 @@ object UpdateFlow {
                 onDone: (online: Boolean) -> Unit) {
         val h = ProgressCard.show(a, MSG_CONNECT,
             listOf("正在检测在线服务是否可用。", "连上后会自动优先使用在线登录或注册。"))
-        OnlineService.probe(a) probe@{ online ->
-            if (!online) {
+        ServiceStatus.refresh(a, force = true) { snap ->
+            if (!snap.checked || !snap.service) {
                 h.finish("无法登录至在线服务", ErrorDialogs.E_LOGIN,
                     listOf("请检查在线服务是否开启或被 DNS 拦截。",
                         "本次已改用本地账号，功能不受影响。"))
                 PendingUpload.mark(a, account)
                 onDone(false)
-                return@probe
+                return@refresh
+            }
+            val blocked = AppState.gateBlocked(
+                if (register) "在线账号注册" else "在线账号登录", 2)
+            if (blocked != null) {
+                h.dismiss()
+                ChoiceCard.show(a, SelfCheck.LEVEL_BLUE, "当前信号受限，在线账号暂不可用",
+                    listOf(blocked, snap.signalNote, "本次可先使用本地账号，信号恢复后会自动同步。"),
+                    listOf("知道了" to { }))
+                PendingUpload.mark(a, account)
+                onDone(false)
+                return@refresh
             }
             h.message("正在登录至在线服务")
             flushPending(a)
             OnlineService.auth(a, register, account) auth@{ r ->
                 if (!r.ok) {
-                    h.finish("无法登录至在线服务", ErrorDialogs.E_LOGIN,
-                        listOf("请检查在线服务是否开启或被 DNS 拦截。",
-                            "本次已改用本地账号，功能不受影响。"))
+                    if (r.note.isNotBlank() && (r.note.contains("信号") || r.note.contains("在线服务"))) {
+                        h.dismiss()
+                        ChoiceCard.show(a, SelfCheck.LEVEL_BLUE, "在线账号登录受限",
+                            listOf(r.note, snap.signalNote),
+                            listOf("知道了" to { }))
+                    } else {
+                        h.finish("无法登录至在线服务", ErrorDialogs.E_LOGIN,
+                            listOf("请检查在线服务是否开启或被 DNS 拦截。",
+                                "本次已改用本地账号，功能不受影响。"))
+                    }
                     onDone(false)
                     return@auth
                 }
@@ -270,6 +296,11 @@ object UpdateFlow {
         val pending = PendingUpload.take(c)
         val n = (pending ?: Prefs.accName().ifBlank { Prefs.nickname() }).trim()
         if (n.isEmpty()) { onDone(false); return }
+        if (AppState.gateBlocked("在线资料同步", 2) != null) {
+            PendingUpload.mark(c, n)
+            onDone(false)
+            return
+        }
         OnlineService.auth(c, true, n) { r ->
             if (r.ok) {
                 Prefs.setOnlineLoggedIn(true)

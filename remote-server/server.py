@@ -572,8 +572,27 @@ class H(BaseHTTPRequestHandler):
         p = u.path
 
         if p == "/health":
+            # 4.0.14：健康检查同时上报服务可用模块，客户端用「延迟 + 可用性」判三格/两格/一格。
+            mods = ["core"]
+            try:
+                if os.path.isdir(VER):
+                    mods.append("content")
+                acc_ok = isinstance(accounts(), dict) and os.access(DATA, os.W_OK)
+                if acc_ok:
+                    mods.extend(["auth", "sync"])
+                if os.path.isdir(UPD) and os.access(UPD, os.W_OK):
+                    mods.append("update")
+                if isinstance(qr_codes(), dict):
+                    mods.append("inherit")
+                if isinstance(passkeys(), dict):
+                    mods.append("passkey")
+            except Exception:
+                pass
+            need = ["core", "content", "auth", "sync", "update", "inherit", "passkey"]
             return self._send(200, {"ok": True, "ver": state()["active"],
-                                    "service": "online", "v": 2})
+                                    "service": "online", "v": 2,
+                                    "modules": mods,
+                                    "availability": round(len([m for m in mods if m in need]) / len(need), 2)})
         if p == "/.well-known/assetlinks.json":
             return self._send(200, [{
                 "relation": ["delegate_permission/common.handle_all_urls"],

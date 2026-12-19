@@ -92,6 +92,11 @@ object OnlineService {
     /** 在线登录 / 注册。服务端按 account 建档，本地 UUID 作设备标识，不上传自定义头像图片。 */
     fun auth(ctx: Context, register: Boolean, account: String,
              onDone: (AuthResult) -> Unit) {
+        val block = AppState.gateBlocked(if (register) "在线账号注册" else "在线账号登录", 2)
+        if (block != null) {
+            main.post { onDone(AuthResult(false, "", account, block)) }
+            return
+        }
         val b = base(ctx)
         val uuid = Prefs.accUuid()
         Thread {
@@ -128,6 +133,11 @@ object OnlineService {
 
     /** 修改账号编号：服务端按「一天 1 次、一月 3 次」记账并同步。 */
     fun rename(ctx: Context, accountNo: String, onDone: (RenameResult) -> Unit) {
+        val block = AppState.gateBlocked("账号改名", 3)
+        if (block != null) {
+            main.post { onDone(RenameResult(false, accountNo, 0, 0, block)) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()
@@ -155,6 +165,11 @@ object OnlineService {
 
     /** 昵称同步：不上传自定义头像图片，只同步账户资料。 */
     fun syncProfile(ctx: Context, nickname: String, onDone: (Boolean) -> Unit) {
+        val block = AppState.gateBlocked("在线资料同步", 2)
+        if (block != null) {
+            main.post { onDone(false) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()
@@ -183,6 +198,10 @@ object OnlineService {
 
     /** 检查更新：服务端决定这回发资源包还是 APK。 */
     fun checkUpdate(ctx: Context, onDone: (UpdateInfo?) -> Unit) {
+        if (AppState.gateBlocked("在线检查更新", 3) != null) {
+            main.post { onDone(null) }
+            return
+        }
         val b = base(ctx)
         val app = AppVer.CODE
         val uid = RemoteUpdate.uid(ctx)
@@ -227,6 +246,10 @@ object OnlineService {
     fun download(ctx: Context, info: UpdateInfo,
                  onProgress: (Int) -> Unit,
                  onDone: (File?, String) -> Unit) {
+        if (AppState.gateBlocked("在线更新下载", 3) != null) {
+            main.post { onDone(null, "restricted") }
+            return
+        }
         val app = ctx.applicationContext
         val url = if (info.url.startsWith("http")) info.url
                   else base(app) + (if (info.url.startsWith("/")) info.url else "/" + info.url)
@@ -339,6 +362,11 @@ object OnlineService {
 
     /** 旧设备生成一次性继承码（3 分钟有效），二维码与 NFC 写卡共用。 */
     fun createInheritCode(ctx: Context, onDone: (String?, String) -> Unit) {
+        val block = AppState.gateBlocked("继承至另一部设备", 3)
+        if (block != null) {
+            main.post { onDone(null, block) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()
@@ -370,6 +398,11 @@ object OnlineService {
 
     /** 新设备扫到二维码 / 读到 NFC 卡后兑换旧账号，成功后旧账号资料随结果返回。 */
     fun redeemInheritCode(ctx: Context, code: String, onDone: (InheritResult) -> Unit) {
+        val block = AppState.gateBlocked("QR 码 / NFC 继承登录", 3)
+        if (block != null) {
+            main.post { onDone(InheritResult(false, "", "", "", "", "", "", 0, "", 0, block)) }
+            return
+        }
         val b = base(ctx)
         val rawCode = code.trim()
         Thread {
@@ -402,6 +435,11 @@ object OnlineService {
 
     /** 通行密钥注册 option（需已登录在线账号）。 */
     fun passkeyRegisterOptions(ctx: Context, onDone: (org.json.JSONObject?, String) -> Unit) {
+        val block = AppState.gateBlocked("通行密钥绑定", 3)
+        if (block != null) {
+            main.post { onDone(null, block) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()
@@ -419,6 +457,11 @@ object OnlineService {
 
     /** 提交通行密钥创建结果（registrationResponseJson）。 */
     fun passkeyRegister(ctx: Context, responseJson: String, onDone: (Boolean, String) -> Unit) {
+        val block = AppState.gateBlocked("通行密钥绑定", 3)
+        if (block != null) {
+            main.post { onDone(false, block) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()
@@ -440,6 +483,11 @@ object OnlineService {
 
     /** 通行密钥登录 option（无需先知道账号，走可发现凭据）。 */
     fun passkeyLoginOptions(ctx: Context, onDone: (org.json.JSONObject?, String) -> Unit) {
+        val block = AppState.gateBlocked("通行密钥登录", 3)
+        if (block != null) {
+            main.post { onDone(null, block) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()
@@ -456,6 +504,11 @@ object OnlineService {
 
     /** 提交通行密钥断言（authenticationResponseJson），服务端验签后返回账号资料。 */
     fun passkeyLogin(ctx: Context, responseJson: String, onDone: (InheritResult) -> Unit) {
+        val block = AppState.gateBlocked("通行密钥登录", 3)
+        if (block != null) {
+            main.post { onDone(InheritResult(false, "", "", "", "", "", "", 0, "", 0, block)) }
+            return
+        }
         val b = base(ctx)
         Thread {
             val j = JSONObject()

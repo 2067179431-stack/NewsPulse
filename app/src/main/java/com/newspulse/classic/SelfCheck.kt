@@ -175,12 +175,12 @@ object SelfCheck {
         }
         // 已配置：真发一次 /health（后台线程，避免主线程网络异常）
         Thread {
-            val h = ServiceStatus.serverHealth()
-            ServiceStatus.seed(true, lanOk, h.first, h.third, netLabel, h.second)
+            val h = ServiceStatus.serverHealthDetailed()
+            ServiceStatus.seed(true, lanOk, h.ok, h.note, netLabel, h.ms, h.modules)
             main.post {
                 // degradeReason 只放「设备能力受限」原因；在线服务连不上属于离线/本地登录，
                 // 由 old 弹窗 8082 提示，不能塞进降级原因导致主界面误挂黄色降级横幅。
-                onResult(Result(true, capabilityOk, h.first, "", configured, lanOk))
+                onResult(Result(true, capabilityOk, h.ok, "", configured, lanOk))
             }
         }.start()
     }

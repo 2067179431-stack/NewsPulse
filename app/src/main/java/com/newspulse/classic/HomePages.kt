@@ -1364,7 +1364,8 @@ object HomePages {
             h.note("正在检测在线服务器…")
             ServiceStatus.refresh(c, force = true) { snap ->
                 h.refreshPage()
-                h.note(if (snap.service) "在线服务器已连接" else "在线服务器未连接")
+                h.note(if (snap.service) "在线服务器已连接 · 信号 ${snap.bars} 格（${snap.tierLabel}）"
+                       else "在线服务器未连接")
             }
         }
         fun showInfo(title: String, lines: List<String>, retry: (() -> Unit)?) {
@@ -1413,15 +1414,19 @@ object HomePages {
             }))
         g1.addView(Ui.divider(c))
         val svcDetail = if (svc.service)
-            (if (svc.pingMs > 0) "往返 ${svc.pingMs} ms · 信号 ${svc.bars} 格" else "信号 ${svc.bars} 格")
+            ((if (svc.pingMs > 0) "往返 ${svc.pingMs} ms · " else "") +
+                "信号 ${svc.bars} 格（${svc.tierLabel}）")
         else svc.serviceNote
         g1.addView(V4.row(c, "在线服务器",
             Prefs.serverUrl() + " · " + svcDetail,
-            rightText = if (svc.service) "已连接" else "未连接", onClick = {
+            rightText = if (svc.service) "${svc.bars} 格" else "未连接", onClick = {
                 showInfo("在线服务器", listOf(
                     "服务器地址：${Prefs.serverUrl()}",
-                    "连接状态：" + if (svc.service) "已连接（信号 ${svc.bars} 格）" else "未连接",
+                    "连接状态：" + if (svc.service) "已连接（信号 ${svc.bars} 格 · ${svc.tierLabel}）" else "未连接",
                     "检测结果：" + svcDetail,
+                    svc.moduleSummary,
+                    "延迟档：${svc.latencyTier}/3 · 可用性档：${svc.availabilityTier}/3",
+                    svc.signalNote,
                     "可在「显示与朗读设置」里修改服务器地址。"
                 ), retry = { redetectOnline() })
             }))

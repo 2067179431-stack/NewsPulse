@@ -158,13 +158,13 @@ class AccountActivity : AppCompatActivity() {
         body.addView(primary(c, "登录") { mode = "login"; render() })
         body.addView(outline(c, "注册本地账号") { mode = "register"; render() })
         body.addView(outline(c, "QR 码反扫 · 继承至新设备") {
-            requireOnline("QR 码扫码登录") { mode = "qr"; render() }
+            requireOnline("QR 码扫码登录", minBars = 3) { mode = "qr"; render() }
         })
         body.addView(outline(c, "NFC 读卡登录") {
-            requireOnline("NFC 读卡登录") { startNfcRead() }
+            requireOnline("NFC 读卡登录", minBars = 3) { startNfcRead() }
         })
         body.addView(outline(c, "通行密钥登录（身份验证器）") {
-            requireOnline("通行密钥登录") { startPasskeyLogin() }
+            requireOnline("通行密钥登录", minBars = 3) { startPasskeyLogin() }
         })
         body.addView(outline(c, "返回") { finish() })
         body.addView(Ui.text(c, SessionText.LOGIN_SUB, 11f, Ui.MUTED, false, Gravity.CENTER).apply {
@@ -216,7 +216,7 @@ class AccountActivity : AppCompatActivity() {
                                 Dialogs.toast(this@AccountActivity, "已同步到在线服务")
                                 if (mode == "info") render()
                             } else if (!isFinishing) {
-                                Dialogs.toast(this@AccountActivity, "当前为本地登录，连上在线服务后会自动上传")
+                                Dialogs.toast(this@AccountActivity, syncPendingToast(created = false))
                             }
                         }
                     }
@@ -228,13 +228,13 @@ class AccountActivity : AppCompatActivity() {
         body.addView(outline(c, "4~6 位数字登录密码") { pinLoginDialog() })
         body.addView(outline(c, "注册本地账号") { mode = "register"; render() })
         body.addView(outline(c, "QR 码反扫登录") {
-            requireOnline("QR 码扫码登录") { mode = "qr"; render() }
+            requireOnline("QR 码扫码登录", minBars = 3) { mode = "qr"; render() }
         })
         body.addView(outline(c, "NFC 读卡登录") {
-            requireOnline("NFC 读卡登录") { startNfcRead() }
+            requireOnline("NFC 读卡登录", minBars = 3) { startNfcRead() }
         })
         body.addView(outline(c, "通行密钥登录（身份验证器）") {
-            requireOnline("通行密钥登录") { startPasskeyLogin() }
+            requireOnline("通行密钥登录", minBars = 3) { startPasskeyLogin() }
         })
         body.addView(outline(c, "返回") { mode = "gate"; render() })
         if (Prefs.accName().isBlank()) {
@@ -306,7 +306,7 @@ class AccountActivity : AppCompatActivity() {
                                         Dialogs.toast(this@AccountActivity, "本地账号已创建并同步到在线服务")
                                         if (mode == "info") render()
                                     } else {
-                                        Dialogs.toast(this@AccountActivity, "本地账号已创建，连上在线服务后会自动上传")
+                                        Dialogs.toast(this@AccountActivity, syncPendingToast(created = true))
                                     }
                                 }
                             }
@@ -387,8 +387,8 @@ class AccountActivity : AppCompatActivity() {
             ).apply { setMargins(0, Ui.dp(c, 12), 0, 0) }
         })
         val serverNote = "在线服务器：${Prefs.serverUrl()} · " +
-            if (live) (if (snap.pingMs > 0) "往返 ${snap.pingMs} 毫秒 · 信号 ${snap.bars} 格"
-                       else "信号 ${snap.bars} 格")
+            if (live) ((if (snap.pingMs > 0) "往返 ${snap.pingMs} 毫秒 · " else "") +
+                "信号 ${snap.bars} 格（${snap.tierLabel}）· ${snap.moduleSummary}")
             else (snap.serviceNote.ifBlank { "尚未检测" })
         hero.addView(Ui.text(c, serverNote, 11f, Ui.MUTED).apply {
             setPadding(Ui.dp(c, 4), Ui.dp(c, 6), Ui.dp(c, 4), 0)
@@ -489,12 +489,16 @@ class AccountActivity : AppCompatActivity() {
                 .putExtra("kind", "message").putExtra("title", "消息"))
         }))
         val can2fa = AppState.twoFactorAvailable()
-        g2.addView(V4.row(c, "双重认证（TOTP）",
-            if (can2fa) (if (Prefs.totpEnabled()) "在线可用 · 已启用" else "在线可用")
-            else "离线不可用", symbol = "⚿", onClick = {
-                if (can2fa) startActivity(Intent(this, TwoFactorActivity::class.java))
-                else Dialogs.toast(this, "仅在在线模式可用；可从测试模式旁路预览")
-            }))
+        val twoFaSub = when {
+            can2fa -> if (Prefs.totpEnabled()) "在线可用 · 已启用" else "在线可用"
+            AppState.online && ServiceStatus.current.service && AppState.signalBars() < 2 -> "当前信号受限（需两格及以上）"
+            else -> "离线不可用"
+        }
+        g2.addView(V4.row(c, "双重认证（TOTP）", twoFaSub, symbol = "⚿", onClick = {
+            if (can2fa) startActivity(Intent(this, TwoFactorActivity::class.java))
+            else Dialogs.toast(this, AppState.gateBlocked("双重认证（TOTP）", 2)
+                ?: "仅在在线模式可用；可从测试模式旁路预览")
+        }))
         val onlineRowSub = when {
             live && synced -> "已连接在线服务 · ${Account.onlineName()}"
             live -> "在线服务可用 · 点此上传本地账号"
@@ -507,7 +511,7 @@ class AccountActivity : AppCompatActivity() {
         g2.addView(V4.row(c, "通行密钥（身份验证器）",
             if (Prefs.passkeyBound()) "已绑定 · 点此重新绑定" else "未绑定 · 点此绑定通行密钥",
             symbol = "◎", onClick = {
-                requireOnline("通行密钥绑定") { startPasskeyRegister() }
+                requireOnline("通行密钥绑定", minBars = 3) { startPasskeyRegister() }
             }))
         g2.addView(V4.row(c, "登录密码（4~6 位数字）",
             if (Account.hasPin()) "已设置 · 用于 QR / NFC 继承后的快捷登录"
@@ -549,9 +553,55 @@ class AccountActivity : AppCompatActivity() {
 
     private fun onlineNow(): Boolean = ServiceStatus.current.let { it.checked && it.service }
 
-    private fun requireOnline(what: String, action: () -> Unit) {
-        if (onlineNow()) { action(); return }
-        val note = ServiceStatus.current.serviceNote.ifBlank { "尚未检测" }
+    /** 当前为本地登录/本地账号但在线同步被信号门禁挡住时的提示，避免误说成“连不上服务器”。 */
+    private fun syncPendingToast(created: Boolean): String {
+        val snap = ServiceStatus.current
+        val bars = AppState.signalBars()
+        val prefix = if (created) "本地账号已创建，" else "当前为本地登录，"
+        return if (snap.service && bars in 1..2)
+            prefix + "信号 ${bars} 格（${snap.tierLabel}），在线同步暂不可用，信号恢复后自动同步"
+        else if (created) "本地账号已创建，连上在线服务后会自动上传"
+        else "当前为本地登录，连上在线服务后会自动上传"
+    }
+
+    private fun showSignalBlocked(what: String, minBars: Int, action: () -> Unit) {
+        val snap = ServiceStatus.current
+        val blocked = AppState.gateBlocked(what, minBars) ?: snap.signalNote
+        val need = if (minBars >= 3) "三格正常" else "两格及以上"
+        ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "当前信号${snap.bars}格，${what}暂不可用",
+            listOf(
+                blocked,
+                "需要${need}信号；信号按网络延迟与服务可用性判定，可查看顶部状态行。",
+                snap.serviceNote
+            ),
+            listOf(
+                "关闭" to { },
+                "重新检测" to {
+                    Dialogs.toast(this@AccountActivity, "正在重新检测在线服务…")
+                    ServiceStatus.refresh(applicationContext, force = true) { s ->
+                        main.post {
+                            if (isFinishing || isDestroyed) return@post
+                            if (s.checked && s.service && s.bars >= minBars) {
+                                Dialogs.toast(this@AccountActivity, "信号已满足，继续执行")
+                                action()
+                            } else {
+                                Dialogs.toast(this@AccountActivity, "当前信号 ${s.bars} 格，仍不满足${need}条件")
+                            }
+                        }
+                    }
+                }
+            )
+        )
+    }
+
+    private fun requireOnline(what: String, minBars: Int = 2, action: () -> Unit) {
+        val snap = ServiceStatus.current
+        if (onlineNow()) {
+            if (snap.bars >= minBars) { action(); return }
+            showSignalBlocked(what, minBars, action)
+            return
+        }
+        val note = snap.serviceNote.ifBlank { "尚未检测" }
         ChoiceCard.show(this, SelfCheck.LEVEL_BLUE, "需要先连接在线服务",
             listOf(
                 "$what 需要使用在线服务。",
@@ -562,12 +612,14 @@ class AccountActivity : AppCompatActivity() {
                 "关闭" to { },
                 "重新检测" to {
                     Dialogs.toast(this@AccountActivity, "正在重新检测在线服务…")
-                    ServiceStatus.refresh(applicationContext, force = true) { snap ->
+                    ServiceStatus.refresh(applicationContext, force = true) { s ->
                         main.post {
                             if (isFinishing || isDestroyed) return@post
-                            if (snap.checked && snap.service) {
-                                Dialogs.toast(this@AccountActivity, "在线服务已连接")
+                            if (s.checked && s.service && s.bars >= minBars) {
+                                Dialogs.toast(this@AccountActivity, "在线服务已连接，信号 ${s.bars} 格")
                                 action()
+                            } else if (s.checked && s.service) {
+                                Dialogs.toast(this@AccountActivity, "在线服务已连接，但当前信号 ${s.bars} 格，暂不满足条件")
                             } else {
                                 Dialogs.toast(this@AccountActivity, "仍未连上在线服务，请检查网络或服务器地址")
                             }
@@ -597,10 +649,10 @@ class AccountActivity : AppCompatActivity() {
         })
         body.addView(card)
         body.addView(primary(c, "打开相机扫描二维码") {
-            requireOnline("QR 码扫码登录") { startQrScan() }
+            requireOnline("QR 码扫码登录", minBars = 3) { startQrScan() }
         })
         body.addView(outline(c, "手动输入继承码") {
-            requireOnline("QR 码扫码登录") {
+            requireOnline("QR 码扫码登录", minBars = 3) {
                 Sheet.show(this@AccountActivity, "手动输入继承码",
                     listOf("输入旧设备二维码下方的继承码或完整链接。"),
                     input = true, inputHint = "继承码 / newspulse://inherit?code=…",
@@ -637,7 +689,7 @@ class AccountActivity : AppCompatActivity() {
         })
         body.addView(card)
         body.addView(primary(c, "开始读卡") {
-            requireOnline("NFC 读卡登录") { startNfcRead() }
+            requireOnline("NFC 读卡登录", minBars = 3) { startNfcRead() }
         })
         body.addView(outline(c, "返回登录") { mode = "login"; render() })
         return shell("NFC 读卡登录", body)
@@ -791,7 +843,7 @@ class AccountActivity : AppCompatActivity() {
     }
 
     private fun openInheritQr() {
-        requireOnline("继承至另一部设备") {
+        requireOnline("继承至另一部设备", minBars = 3) {
             if (Prefs.onlineToken().isBlank()) {
                 val h0 = ProgressCard.show(this, "正在同步在线账号…",
                     listOf("生成继承码前需要先取得在线账号令牌。"))
@@ -956,6 +1008,10 @@ class AccountActivity : AppCompatActivity() {
     /** 在线同步：成功后马上强制重探 /health，再按实时状态重绘，不再出现「同步成功但状态行还是灰的」。 */
     private fun syncOnline() {
         if (syncing) return
+        if (AppState.gateBlocked("在线资料同步", 2) != null) {
+            showSignalBlocked("在线资料同步", 2) { syncOnline() }
+            return
+        }
         syncing = true
         Dialogs.toast(this@AccountActivity, "正在检测在线服务并同步…")
         UpdateFlow.syncLocalAccount(applicationContext) { ok ->
@@ -964,7 +1020,7 @@ class AccountActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed) return@post
                 Dialogs.toast(this@AccountActivity,
                     if (ok) "已上传并同步至在线服务"
-                    else "当前连不上在线服务，已保持本地登录，连上后会自动上传")
+                    else syncPendingToast(created = false))
                 ServiceStatus.refresh(applicationContext, force = true) {
                     main.post {
                         if (!isFinishing && !isDestroyed && mode == "info") render()

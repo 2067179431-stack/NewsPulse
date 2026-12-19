@@ -97,6 +97,10 @@ class MoreFeaturesActivity : Activity() {
         }
 
         body.addView(section(c, "在线功能"))
+        val svc = ServiceStatus.current
+        if (svc.checked) {
+            body.addView(hint(c, "当前信号：${svc.bars} 格 · ${svc.tierLabel} · ${svc.signalNote}"))
+        }
         val keys = listOf(
             "feature.online" to "在线服务",
             "feature.content" to "内容同步",

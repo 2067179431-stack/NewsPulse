@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -14,11 +15,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 三个判定：
  *  - 内部 = 连没连内网           → Intranet.probeBlocking()
  *  - 服务 = 连没连在线服务器     → Prefs.serverUrl()（默认旧版内网地址）+ 真实 /health 往返
- *  - 信号 = 和在线服务同一路     → 连上在线服务器才有格，按 /health 往返耗时给 3/2/1 格；
- *                                 服务一断，服务块与信号格同一刻变灰 + 红斜杠。
+ *  - 信号 = 网络延迟 + 服务可用性 → 3 格正常 / 2 格部分功能受限 / 1 格仅基础功能 / 0 格无服务
  *
- * 三格档位沿用旧版 6 格阈值压缩：旧 4~6 格（<1200）→ 3 格，
- * 旧 3 格（1200~2000）→ 2 格，旧 1~2 格（≥2000）→ 1 格，连不上 → 0 格。
+ * 4.0.14 起信号不再只看 /health 往返耗时，还看服务可用性（/health 返回的 modules）：
+ *  - 延迟档：< 600ms 3 档，< 1500ms 2 档，≥ 1500ms 1 档；
+ *  - 可用性档：全部在线服务模块齐全 = 3 档；核心模块齐全但有缺失 = 2 档；
+ *              仅最基础健康检查可用 = 1 档（内网连接由左侧“内网连接”单独显示，不混入在线信号）；
+ *  - 最终格数 = 延迟档与可用性档取较小值，再限制到 0..3。
  * 不拿公开新闻源（中新网 / 人民网）冒充在线服务。
  *
  * 节流：最小 8 秒 + AtomicBoolean 防并发；每次刷新都重判，
@@ -26,25 +29,54 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object ServiceStatus {
 
+    /** 延迟分界：低于 FAST 为三档，低于 SLOW 为二档，其余一档。 */
+    const val LATENCY_FAST_MS = 600L
+    const val LATENCY_SLOW_MS = 1500L
+
+    /** 在线服务必须上报的模块；旧服务端没有 modules 字段时按“齐全”兼容处理。 */
+    val FULL_MODULES = listOf("core", "content", "auth", "sync", "update", "inherit", "passkey")
+    private val STANDARD_MODULES = listOf("core", "content", "auth", "sync")
+
+    data class Health(
+        val ok: Boolean,
+        val ms: Long,
+        val note: String,
+        val modules: List<String>,
+        val reported: Boolean
+    )
+
     data class Snapshot(
         val checked: Boolean = false,
         val internal: Boolean = false,     // 连着内网？
         val service: Boolean = false,      // 连上在线服务器？
-        val bars: Int = 0,                 // 0..3 格，跟在线服务同一路，按 /health 延迟判
+        val bars: Int = 0,                 // 0..3 格：延迟 + 服务可用性综合判定
         val pingMs: Long = -1L,
         val internalNote: String = "内网尚未检测",
         val serviceNote: String = "在线服务器尚未检测",
         val networkLabel: String = "尚未判定",   // 当前连的是哪个网络
-        val at: Long = System.currentTimeMillis()
+        val at: Long = System.currentTimeMillis(),
+        val latencyTier: Int = 0,          // 0..3 延迟档
+        val availabilityTier: Int = 0,     // 0..3 服务可用性档
+        val availableModules: List<String> = emptyList(),
+        val missingModules: List<String> = emptyList()
     ) {
-        val signalNote: String
+        val tierLabel: String
             get() = when {
-                !service -> "在线服务器未连接，信号为零"
-                bars >= 3 -> "服务器响应快，信号满格"
-                bars == 2 -> "服务器响应正常，信号两格"
-                bars == 1 -> "服务器响应慢，信号一格"
-                else -> "在线服务器未连接，信号为零"
+                !checked -> "检测中"
+                !service || bars <= 0 -> "无信号"
+                bars >= 3 -> "全部功能正常"
+                bars == 2 -> "部分功能受限"
+                else -> "仅基础功能"
             }
+
+        val signalNote: String
+            get() = if (!checked) "正在检测在线服务"
+                    else if (!service) "在线服务器未连接，信号为零"
+                    else ServiceStatus.restrictionFor(bars.coerceIn(0, 3), missingModules)
+
+        val moduleSummary: String
+            get() = if (!service) "服务可用性：在线服务未连接"
+                    else "服务可用性：${availableModules.size}/${ServiceStatus.FULL_MODULES.size}"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -78,10 +110,7 @@ object ServiceStatus {
     @Volatile var current: Snapshot = Snapshot()
         private set
 
-    /**
-     * 初始化开始：把状态打回全灭，并通知所有已挂的状态行重绘。
-     * 不发请求、不播报——「先是没有信号」就是这一帧。
-     */
+    /** 初始化开始：把状态打回全灭，并通知所有已挂的状态行重绘。 */
     fun beginInit(networkLabel: String = "尚未判定") {
         current = Snapshot(networkLabel = networkLabel)
         initStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -95,15 +124,17 @@ object ServiceStatus {
     }
 
     /**
-     * 自检结果播种：内部 / 在线各自点灯，信号追服务。
+     * 自检结果播种：内部 / 在线各自点灯，信号由延迟 + 服务可用性综合判定。
      * 由 SelfCheck 在真探测完成后调用，状态行与初始化提示读的是同一份快照，
      * 不再各判各的；也不在启动阶段重复发一次 /health。
      */
     fun seed(networkOk: Boolean, lanOk: Boolean, serverOk: Boolean, note: String,
-             networkLabel: String = current.networkLabel, pingMs: Long = -1L) {
-        // 信号和在线服务同一路：服务连上才有格，按 /health 往返耗时给档；
-        // 没拿到耗时的旧调用点按满格（3 格）处理，不破坏兼容。
-        val bars = if (!serverOk) 0 else if (pingMs > 0) barsFromPing(pingMs) else 3
+             networkLabel: String = current.networkLabel, pingMs: Long = -1L,
+             modules: List<String>? = null) {
+        val mods = modules ?: if (serverOk) FULL_MODULES else emptyList()
+        val lat = if (serverOk) (if (pingMs >= 0) latencyTier(pingMs) else 3) else 0
+        val avail = if (serverOk) availabilityTier(mods) else 0
+        val bars = if (!serverOk || lat <= 0 || avail <= 0) 0 else minOf(lat, avail).coerceIn(0, 3)
         val snap = Snapshot(
             checked = true,
             internal = lanOk,
@@ -112,14 +143,13 @@ object ServiceStatus {
             pingMs = pingMs,
             internalNote = if (lanOk) "内网端点 ${Intranet.LAN_HOST}:${Intranet.PROBE_PORT} 已连通"
                           else if (networkOk) "当前未连接内网" else "系统无网络，未连接内网",
-            serviceNote = if (serverOk) "在线服务器已连接" else note,
-            networkLabel = networkLabel
+            serviceNote = if (serverOk) note else note,
+            networkLabel = networkLabel,
+            latencyTier = lat,
+            availabilityTier = avail,
+            availableModules = if (serverOk) mods.filter { it in FULL_MODULES } else emptyList(),
+            missingModules = if (serverOk) missingModules(mods) else emptyList()
         )
-        // v3.8.32：探测可能 2 秒就回来了，但灯不许提前亮。
-        // 结果先存 pending，等到 beginInit 起满 5 秒才切成 current 并广播；
-        // 0~5 秒 current 一直是 beginInit 那张全灭快照（checked=false → 三枚全灰、
-        // 信号 0 格、读屏报「初始化检测中，暂时没有信号」）。
-        // 没走过启动页（initStartedAt=0，例如运行中重探）就立即生效，不误伤常态刷新。
         AppState.serviceOnline = serverOk   // 业务判定可以早，灯按窗口走
         pending = snap
         main.removeCallbacks(reveal)
@@ -138,10 +168,7 @@ object ServiceStatus {
         }
     }
 
-    /**
-     * 物理层一个网络都没连：直接跳过初始化。
-     * 状态落到终态（不是「检测中」）——三枚全不亮，并说明是没网而不是没检测完。
-     */
+    /** 物理层一个网络都没连：直接跳过初始化，落到离线终态。 */
     fun skipOffline(networkLabel: String) {
         val snap = Snapshot(
             checked = true,
@@ -163,10 +190,19 @@ object ServiceStatus {
     }
 
     /** 给启动自检用：真发一次 /health，同步阻塞，调用方必须放后台线程。 */
-    fun serverHealth(): Triple<Boolean, Long, String> = health(Prefs.serverUrl())
+    fun serverHealth(): Triple<Boolean, Long, String> {
+        val h = serverHealthDetailed()
+        return Triple(h.ok, h.ms, h.note)
+    }
+
+    /** 给启动自检用：/health 详情（含服务模块可用性）。 */
+    fun serverHealthDetailed(): Health = healthDetailed(Prefs.serverUrl())
 
     /** 设置页「测试连接」用：按 /health 真判在线服务，不是只敲 TCP 端口。 */
-    fun probeUrl(raw: String): Triple<Boolean, Long, String> = health(raw)
+    fun probeUrl(raw: String): Triple<Boolean, Long, String> {
+        val h = healthDetailed(raw)
+        return Triple(h.ok, h.ms, h.note)
+    }
 
     private fun client(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
@@ -190,18 +226,17 @@ object ServiceStatus {
         if (!s.checked) {
             "状态行，正在初始化检测。当前网络：${s.networkLabel}。当前没有信号，" +
                 "内网连接、在线服务、信号三项都未点亮。检测完成后，连上内网会显示蓝色内网连接，" +
-                "连上在线服务会显示绿色在线服务，信号跟随在线服务。"
+                "连上在线服务会显示绿色在线服务，信号按网络延迟和服务可用性判定。"
         } else {
+            val barText = if (s.service) "${s.bars} 格信号，${s.tierLabel}" else "无信号，灰色格加红色斜杠"
             "状态行，当前网络：${s.networkLabel}。从左到右：" +
                 "内网连接，${if (s.internal) "已连接，蓝色" else "未连接，灰色"}；" +
                 "在线服务，${if (s.service) "已连接，绿色" else "未连接，灰色"}；" +
-                "信号，${if (s.service) "${s.bars} 格信号" else "无信号，灰色格加红色斜杠"}；" +
-                "最右侧是信号图标。${s.signalNote}。${s.serviceNote}"
+                "信号，$barText；${s.signalNote}。${s.serviceNote}"
         }
 
     /** 真探测。后台线程跑，结果回主线程；不阻塞页面。 */
     fun refresh(c: Context, force: Boolean = false, onDone: ((Snapshot) -> Unit)? = null) {
-        // 启动自检还没出结果：不并发发探测，也不许把灯提前改亮
         if (!initDone) {
             main.post { onDone?.invoke(current) }
             return
@@ -239,51 +274,121 @@ object ServiceStatus {
         else
             "当前未连接内网"
 
-        // 2) 服务：只回答「连上在线服务器了吗」
-        val (service, ms, serviceNote) = health(Prefs.serverUrl())
-        // 3) 信号和在线服务同一路：服务连上才有格，服务断 → 0 格，同一刻变灰
-        val bars = if (service) barsFromPing(ms) else 0
-        return Snapshot(true, lan, service, bars, ms, internalNote, serviceNote)
+        // 2) 服务 + 可用性：/health 200 且返回体不否定 ok，同时读取可用模块
+        val h = healthDetailed(Prefs.serverUrl())
+        val mods = if (h.ok) h.modules else emptyList()
+        val lat = if (h.ok) latencyTier(h.ms) else 0
+        val avail = if (h.ok) availabilityTier(mods) else 0
+        val bars = if (!h.ok || lat <= 0 || avail <= 0) 0 else minOf(lat, avail).coerceIn(0, 3)
+        return Snapshot(
+            checked = true,
+            internal = lan,
+            service = h.ok,
+            bars = bars,
+            pingMs = h.ms,
+            internalNote = internalNote,
+            serviceNote = h.note,
+            networkLabel = current.networkLabel,
+            latencyTier = lat,
+            availabilityTier = avail,
+            availableModules = if (h.ok) mods.filter { it in FULL_MODULES } else emptyList(),
+            missingModules = if (h.ok) missingModules(mods) else emptyList()
+        )
     }
 
-    /**
-     * 真实往返耗时 → 三格信号（旧版 6 档压缩到 3 档，阈值沿用旧版分界）：
-     *   < 1200ms → 3 格（绿）
-     *   < 2000ms → 2 格（绿）
-     *   ≥ 2000ms → 1 格（黄）
-     * 在线服务器没连上 → 0 格（灰格 + 红斜杠），由调用方判。
-     */
-    private fun barsFromPing(ms: Long): Int = when {
-        ms < 1_200 -> 3
-        ms < 2_000 -> 2
+    /** 延迟档：0 未知 / 1 慢 / 2 一般 / 3 快。 */
+    fun latencyTier(ms: Long): Int = when {
+        ms < 0L -> 0
+        ms < LATENCY_FAST_MS -> 3
+        ms < LATENCY_SLOW_MS -> 2
         else -> 1
     }
 
-    private fun health(raw: String): Triple<Boolean, Long, String> {
-        if (raw.isBlank()) return Triple(false, -1L, "在线服务器未配置")
-        if (!raw.startsWith("http://") && !raw.startsWith("https://"))
-            return Triple(false, -1L, "服务器地址格式不对，需以 http:// 或 https:// 开头")
-        val base = raw.trimEnd('/')
-        val t0 = System.currentTimeMillis()
-        // 只认在线服务器自己的 /health，不拿首页 HTML 200 冒充服务在线
-        val ok = reachable("$base/health")
-        val ms = System.currentTimeMillis() - t0
-        return if (ok)
-            Triple(true, ms, "在线服务器已连接，往返 ${ms} 毫秒")
-        else
-            Triple(false, -1L, "地址已配置，但当前连不上在线服务器")
+    /** 可用性档：3 在线模块齐全；2 核心模块齐全但存在部分受限；1 仅基础服务。 */
+    fun availabilityTier(modules: List<String>): Int {
+        val set = modules.toSet()
+        val standard = STANDARD_MODULES.all { it in set }
+        val fullOnline = FULL_MODULES.all { it in set }
+        return when {
+            fullOnline -> 3
+            standard -> 2
+            else -> 1
+        }
     }
 
-    private fun reachable(url: String): Boolean = try {
+    fun missingModules(modules: List<String>): List<String> {
+        val set = modules.toSet()
+        val out = ArrayList<String>()
+        for (m in FULL_MODULES) if (m !in set) out.add(m)
+        return out
+    }
+
+    fun moduleLabel(id: String): String = when (id) {
+        "core" -> "基础健康检查"
+        "content" -> "内容服务"
+        "auth" -> "账号认证"
+        "sync" -> "资料同步"
+        "update" -> "更新服务"
+        "inherit" -> "账号继承"
+        "passkey" -> "通行密钥"
+        "intranet" -> "内网服务"
+        else -> id
+    }
+
+    /** 各档位对用户的功能限制说明，状态行、读屏、门禁与弹窗共用。 */
+    fun restrictionFor(bars: Int, missing: List<String> = emptyList()): String = when (bars.coerceIn(0, 3)) {
+        3 -> "三格正常：延迟正常，在线与内网服务齐全，全部功能可用。"
+        2 -> "两格受限：延迟偏高或在线服务缺失" +
+            (if (missing.isNotEmpty()) "（缺${missing.joinToString("、") { moduleLabel(it) }}）" else "") +
+            "；在线账号继承、通行密钥、账号改名与在线更新暂不可用，浏览、登录、资料同步与内网直播可用。"
+        1 -> "一格基础：延迟过高或仅最基础服务可用；仅保留本地浏览、收藏、设置、本地账号与内网直播，在线账号、同步、继承、通行密钥、双重认证与在线更新暂不可用。"
+        else -> "无信号：在线服务未连接，仅本地功能可用。"
+    }
+
+    private fun healthDetailed(raw: String): Health {
+        if (raw.isBlank()) return Health(false, -1L, "在线服务器未配置", emptyList(), false)
+        if (!raw.startsWith("http://") && !raw.startsWith("https://"))
+            return Health(false, -1L, "服务器地址格式不对，需以 http:// 或 https:// 开头", emptyList(), false)
+        val base = raw.trimEnd('/')
+        val t0 = System.currentTimeMillis()
+        val r = fetchHealth("$base/health")
+        val ms = System.currentTimeMillis() - t0
+        if (!r.first) return Health(false, -1L, "地址已配置，但当前连不上在线服务器", emptyList(), false)
+        var modules: List<String>? = null
+        try {
+            val o = JSONObject(r.second ?: "")
+            if (o.has("ok") && !o.optBoolean("ok", false)) {
+                return Health(false, -1L, "在线服务器健康检查未通过", emptyList(), false)
+            }
+            val arr = o.optJSONArray("modules")
+            if (arr != null) {
+                val list = ArrayList<String>()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optString(i, "")
+                    if (m.isNotBlank()) list.add(m)
+                }
+                modules = list
+            }
+        } catch (_: Exception) { }
+        val mods = modules ?: FULL_MODULES
+        val note = "在线服务器已连接，往返 ${ms} 毫秒 · 服务可用 ${mods.count { it in FULL_MODULES }}/${FULL_MODULES.size}"
+        return Health(true, ms, note, mods, modules != null)
+    }
+
+    private fun fetchHealth(url: String): Pair<Boolean, String?> = try {
         val req = Request.Builder().url(url)
             .header("User-Agent", Intranet.UA)
             .header("Cache-Control", "no-cache")
             .get()
             .build()
         client().newCall(req).execute().use { r ->
-            r.isSuccessful || (r.code in 300..399)
+            if (!r.isSuccessful && r.code !in 300..399) Pair(false, null)
+            else {
+                val body = try { r.body?.string() ?: "" } catch (_: Exception) { "" }
+                Pair(true, body)
+            }
         }
     } catch (_: Exception) {
-        false
+        Pair(false, null)
     }
 }
