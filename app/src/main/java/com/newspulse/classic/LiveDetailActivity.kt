@@ -95,7 +95,7 @@ class LiveDetailActivity : AppCompatActivity() {
             setContentView(v)
             return
         }
-        val root = build(c!!)
+        val root = build(c)
         setContentView(root)
         Ui.enterPage(root)
         running = true
@@ -330,8 +330,12 @@ class LiveDetailActivity : AppCompatActivity() {
             lp.setMargins(0, 0, 0, Ui.dp(c, 12))
             layoutParams = lp
         }
+        // 4.0.13：按当前频道取节目单，不再用全局「最后看的频道」串台；去除假的「同步」入口。
+        val channel = ch
+        val sched = if (channel != null) Epg.forChannel(channel.id, channel.name) else Epg.NONE
+        val hasEpg = sched !== Epg.NONE
         epg.addView(Ui.text(c, Res.s("epg_title", "节目单 · 现在"), 12f, Ui.SUB, true))
-        epg.addView(Ui.text(c, if (Epg.has()) Epg.now() else "正在播出 · 频道节目",
+        epg.addView(Ui.text(c, if (hasEpg) sched.now else "本频道暂无节目单",
             16f, Ui.TEXT, true).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -349,8 +353,8 @@ class LiveDetailActivity : AppCompatActivity() {
             layoutParams = lp
         })
         epg.addView(Ui.divider(c))
-        epg.addView(Ui.text(c, if (Epg.has()) Epg.next()
-            else Res.s("epg_next", "接下来 · 节目单数据待接入"), 13f, Ui.SUB).apply {
+        epg.addView(Ui.text(c, if (hasEpg) sched.next
+            else Res.s("epg_next", "本频道暂无节目单"), 13f, Ui.SUB).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -358,9 +362,9 @@ class LiveDetailActivity : AppCompatActivity() {
             lp.setMargins(0, Ui.dp(c, 10), 0, 0)
             layoutParams = lp
         })
-        epg.addView(Ui.text(c, if (Epg.has())
-            "${Prefs.resName()} · 全天 ${Epg.all().size} 档  ›"
-            else "连接在线服务器后同步全天节目单  ›", 12f, Ui.ACCENT).apply {
+        epg.addView(Ui.text(c, if (hasEpg)
+            "${sched.source}节目单 · 全天 ${sched.all.size} 档"
+            else "当前频道未配置节目单", 12f, Ui.SUB).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -368,7 +372,8 @@ class LiveDetailActivity : AppCompatActivity() {
             lp.setMargins(0, Ui.dp(c, 6), 0, 0)
             layoutParams = lp
         })
-        A11y.tag(epg, Epg.describe() + "当前频道正在收听。")
+        A11y.tag(epg, (if (channel != null) Epg.describe(channel.id, channel.name) else "节目单。本频道暂无节目单。") +
+            "当前频道正在收听。")
         box.addView(epg)
 
         addInnerButton(c, box, "▶  在本应用内收听")
@@ -407,6 +412,10 @@ class LiveDetailActivity : AppCompatActivity() {
                 Gravity.BOTTOM or Gravity.END
             ).apply { setMargins(0, 0, Ui.dp(c, 8), Ui.dp(c, 8)) }
         )
+        preview.isClickable = true
+        preview.isFocusable = true
+        preview.contentDescription = "视频预览，双击在本应用内观看"
+        preview.setOnClickListener { openInner() }
         box.addView(preview)
         box.addView(Ui.text(c, "▣  视频流 · 16:9 画面", 15f, Ui.TEXT, true).apply {
             val lp = LinearLayout.LayoutParams(

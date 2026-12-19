@@ -84,10 +84,14 @@ class AboutActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT)
                 lp.setMargins(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 12))
                 layoutParams = lp
-                isClickable = true; isFocusable = true
+                isFocusable = true
                 contentDescription = "第 ${i + 1} 项，共 ${rows.size} 项。$k：$v。" +
                     (if (i == rows.lastIndex) "双击返回主菜单。" else "")
-                if (i == rows.lastIndex) setOnClickListener { finish() }
+                // 4.0.13：普通说明行不声明可点击，只有最后的「返回主菜单」响应双击。
+                if (i == rows.lastIndex) {
+                    isClickable = true
+                    setOnClickListener { finish() }
+                }
             }
             row.addView(Ui.text(c, String.format("%02d", i + 1) + "　" + k, 24f, Ui.GREEN, true))
             row.addView(Ui.text(c, v, 16f, Ui.WHITE))

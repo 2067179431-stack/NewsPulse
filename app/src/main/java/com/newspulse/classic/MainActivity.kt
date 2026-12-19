@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
     private val scrollMem = HashMap<String, Int>()
     private var restoreScrollY = 0
     private var shownKey: String? = null
+    private var mineSigCache = ""
     private var lastBackAt = 0L
     private val main = Handler(Looper.getMainLooper())
     private val clockTick = object : Runnable {
@@ -147,11 +148,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         if (restoreScrollY > 0) {
             val y = restoreScrollY
             restoreScrollY = 0
-            content.post {
-                val child = if (content.childCount > 0) content.getChildAt(0) else null
-                val sv = findScroll(child)
-                if (sv != null && sv.height > 0) sv.scrollTo(0, y)
-            }
+            Ui.restoreScroll(content, y)
         }
     }
 
@@ -170,8 +167,27 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         AppState.online = NetworkWatcher.isOnline(this)
         syncWarnBar()
         ServiceStatus.refresh(this, force = true)
-        if (page == "mine") openPage("mine")
+        // 4.0.13：只有账号/收藏等页面数据真的变了才重建「我的」；否则原样保留滚动和控件状态，
+        // 避免从账户页/设置返回时整页重建导致跳回最上面。
+        if (page == "mine") {
+            val sig = mineSig()
+            if (sig != mineSigCache) openPage("mine") else mineSigCache = sig
+        }
     }
+
+    private fun avatarSig(): String {
+        val p = Prefs.avatarPath()
+        if (p.isBlank()) return ""
+        val f = java.io.File(p)
+        return "$p:${f.lastModified()}:${f.length()}"
+    }
+
+    private fun mineSig(): String = listOf(
+        Account.isLoggedIn(), Account.displayName(), Prefs.signature(), Prefs.avatarPreset(),
+        avatarSig(), RssHub.favorites().size, Prefs.newsNotify(),
+        Prefs.modeDetailLabel(), Prefs.modeAxisLabel(), Prefs.fontPercent(), Prefs.isNight(),
+        Intranet.lanReachable
+    ).joinToString("|")
 
     override fun onDestroy() {
         main.removeCallbacks(clockTick)
@@ -421,6 +437,7 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
         if (swipe == null) {
             // 设置 / 我的等静态页：原地重建，滚动位置由 openPage 记忆还原
             openPage(page)
+            Dialogs.toast(this, "已刷新当前页面")
             return
         }
         val r = swipe.tag as? HomePages.Refresher
@@ -647,12 +664,8 @@ class MainActivity : AppCompatActivity(), HomePages.Host {
             content.alpha = 1f; content.translationY = 0f
         }
         val savedY = scrollMem[key] ?: 0
-        if (savedY > 0) {
-            shown.post {
-                val sv = findScroll(shown)
-                if (sv != null && sv.height > 0) sv.scrollTo(0, savedY)
-            }
-        }
+        if (id == "mine") mineSigCache = mineSig()
+        Ui.restoreScroll(shown, savedY)
     }
 
     private fun buildPage(): View {

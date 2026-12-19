@@ -54,10 +54,11 @@ class ModeSwitchActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        val oldY = Ui.findScrollView(window.decorView)?.scrollY ?: 0
         // v3.8.1：长辈 / 视障不再复用标准版那套小字白底页，各自画一套。
         when (uiKind()) {
-            "elder" -> { renderElder(); return }
-            "blind" -> { renderBlind(); return }
+            "elder" -> { renderElder(); if (oldY > 0) Ui.restoreScroll(window.decorView, oldY); return }
+            "blind" -> { renderBlind(); if (oldY > 0) Ui.restoreScroll(window.decorView, oldY); return }
         }
         val c = this as Context
         val root = Ui.vertical(c).apply { setBackgroundColor(Ui.pageBg) }
@@ -121,7 +122,7 @@ class ModeSwitchActivity : AppCompatActivity() {
         )
         root.addView(scroll)
         setContentView(root)
-        Ui.fadeIn(root, 240L)
+        if (oldY > 0) Ui.restoreScroll(root, oldY) else Ui.fadeIn(root, 240L)
     }
 
     /**

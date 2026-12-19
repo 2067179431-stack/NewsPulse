@@ -26,6 +26,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     private var kind = "latest"
     private var pageTitle = "最新"
     private var pendingScrollY = 0
+    private var notifyPermCached: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,9 +98,17 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         }
         val restore = pendingScrollY
         pendingScrollY = 0
-        if (restore > 0) bodyHost.post {
-            val sv = findScroll(bodyHost)
-            if (sv != null && sv.height > 0) sv.scrollTo(0, restore)
+        if (restore > 0) Ui.restoreScroll(bodyHost, restore)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val now = Notify.hasPermission(this)
+        val prev = notifyPermCached
+        notifyPermCached = now
+        if (prev != null && prev != now) {
+            if (kind == "notificationSettings" && ::bodyHost.isInitialized) rebuildNotifySettings()
+            else if (kind == "settings") showStatic("settings")
         }
     }
 
@@ -108,16 +117,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         outState.putInt("scroll_y", currentScroll())
     }
 
-    private fun findScroll(v: View?): ScrollView? {
-        if (v is ScrollView) return v
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) {
-                val hit = findScroll(v.getChildAt(i))
-                if (hit != null) return hit
-            }
-        }
-        return null
-    }
+    private fun findScroll(v: View?): ScrollView? = Ui.findScrollView(v)
 
     private fun currentScroll(): Int {
         val root = findViewById<View>(android.R.id.content)
@@ -129,6 +129,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
     private fun showStatic(kind: String) {
         val old = currentScroll()
         if (old > 0) pendingScrollY = old
+        if (kind == "settings") notifyPermCached = Notify.hasPermission(this)
         when (kind) {
             "settings" -> setContentView(HomePages.settings(this))
             "more" -> setContentView(HomePages.moreTools(this))
@@ -137,16 +138,28 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             "message" -> setContentView(HomePages.message(this))
         }
         val y = pendingScrollY
-        if (y > 0) {
-            val root = findViewById<View>(android.R.id.content)
-            root.post { findScroll(root)?.scrollTo(0, y) }
-        }
+        pendingScrollY = 0
+        if (y > 0) Ui.restoreScroll(findViewById<View>(android.R.id.content), y)
     }
 
     private var refresher: (() -> Unit)? = null
 
     private fun refreshCurrent() {
-        refresher?.invoke()
+        val r = refresher
+        if (r != null) r.invoke() else note("当前页面没有可刷新的内容")
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != Notify.REQ_PERM) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        notifyPermCached = granted
+        if (kind == "notificationSettings" && ::bodyHost.isInitialized) rebuildNotifySettings()
+        else if (kind == "settings") showStatic("settings")
+        Notify.onPermissionResult(this, granted)
     }
 
     // ---------- 新闻列表（最新 / 突发 / 国内 / 国外） ----------
@@ -235,6 +248,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
 
         paintList = {
             val list = filtered()
+            val oldY = Ui.findScrollView(bodyHost)?.scrollY ?: 0
             listBox.removeAllViews()
             if (list.isEmpty()) {
                 val card = V4.card(this, 16)
@@ -263,6 +277,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
                 moreHolder.addView(Ui.text(this, "已显示全部 ${list.size} 条", 11.5f, Ui.MUTED, false, Gravity.CENTER))
             }
             statusLine.text = noteText + if (list.isNotEmpty()) " · 当前筛选 ${list.size} 条" else ""
+            if (oldY > 0) Ui.restoreScroll(bodyHost, oldY)
         }
 
         fun fetch(force: Boolean) {
@@ -311,6 +326,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             "从实时标题里统计", "从当日全部新闻标题中统计高频关键词，看看这一年大家都在关心什么。") {
             openList("keyword", "年度关键词")
         }
+        refresher = { note("专栏列表已是最新") }
         bodyHost.addView(Ui.scroll(c, col))
     }
 
@@ -326,6 +342,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         val box = Ui.vertical(c)
         root.addView(box)
         fun paint() {
+            val oldY = Ui.findScrollView(bodyHost)?.scrollY ?: 0
             box.removeAllViews()
             val list = NewYear2027.review2026()
             if (list.isEmpty()) {
@@ -333,6 +350,7 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
                     setPadding(0, Ui.dp(c, 30), 0, 0)
                 })
             } else list.forEach { box.addView(Ui.newsRow(c, it) { openEntry(it) }) }
+            if (oldY > 0) Ui.restoreScroll(bodyHost, oldY)
         }
         paint()
         refresher = {
@@ -406,28 +424,36 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
 
     private fun showNotifySettings() {
         val c = this
+        refresher = { rebuildNotifySettings(); note("通知设置已刷新") }
+        val granted = Notify.hasPermission(c)
+        notifyPermCached = granted
         val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 20)) }
         root.addView(Ui.section(c, "通知"))
         val card = V4.card(c, 4)
-        card.addView(V4.row(c, "通知权限", if (Notify.hasPermission(c)) "已开启" else "未开启 · 点此申请", onClick = {
-            Notify.ensurePermission(this)
-            bodyHost.removeAllViews()
-            showNotifySettingsFrame()
+        card.addView(V4.row(c, "通知权限", if (granted) "已开启 · 点此查看系统通知设置" else "未开启 · 点此申请", onClick = {
+            if (Notify.hasPermission(this)) {
+                note("通知权限已开启")
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                } catch (_: Exception) { }
+            } else {
+                Notify.ensurePermission(this)
+                note("已发起通知权限申请，请在系统弹窗里允许")
+            }
         }))
         card.addView(Ui.divider(c))
         card.addView(V4.row(c, "新闻推送", if (Prefs.newsNotify()) "已开启（退到后台后推送）" else "关闭", onClick = {
             Prefs.setNewsNotify(!Prefs.newsNotify())
             if (Prefs.newsNotify()) Notify.ensurePermission(this)
             note(if (Prefs.newsNotify()) "新闻推送已开启" else "新闻推送已关闭")
-            bodyHost.removeAllViews()
-            showNotifySettingsFrame()
+            rebuildNotifySettings()
         }))
         card.addView(Ui.divider(c))
         card.addView(V4.row(c, "音频不中断", if (Prefs.audioKeepAlive()) "已开启" else "关闭", onClick = {
             Prefs.setAudioKeepAlive(!Prefs.audioKeepAlive())
             note(if (Prefs.audioKeepAlive()) "音频不中断已开启" else "音频不中断已关闭")
-            bodyHost.removeAllViews()
-            showNotifySettingsFrame()
+            rebuildNotifySettings()
         }))
         root.addView(card)
         root.addView(Ui.text(c, "提示：通知权限首次使用需要系统弹窗确认；未授权时仅站内通知生效。", 11.5f, Ui.MUTED).apply {
@@ -436,9 +462,17 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         bodyHost.addView(Ui.scroll(c, root))
     }
 
+    /** 4.0.13：通知设置页内重建时保留滚动位置，不再一出结果就跳回顶部。 */
+    private fun rebuildNotifySettings() {
+        val y = Ui.findScrollView(bodyHost)?.scrollY ?: 0
+        bodyHost.removeAllViews()
+        showNotifySettings()
+        if (y > 0) Ui.restoreScroll(bodyHost, y)
+    }
+
     private fun showNotifySettingsFrame() {
         // 重新构建通知设置主体（顶栏保留）
-        showNotifySettings()
+        rebuildNotifySettings()
     }
 
     // ---------- 简易条目页 ----------
@@ -451,6 +485,13 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
                 setPadding(0, Ui.dp(c, 30), 0, 0)
             })
         } else list.forEach { e -> root.addView(Ui.newsRow(c, e) { onClick(it) }) }
+        refresher = {
+            val oldY = Ui.findScrollView(bodyHost)?.scrollY ?: 0
+            bodyHost.removeAllViews()
+            showSimpleEntries(list, onClick)
+            if (oldY > 0) Ui.restoreScroll(bodyHost, oldY)
+            note("列表已刷新")
+        }
         bodyHost.addView(Ui.scroll(c, root))
     }
 
@@ -462,9 +503,13 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         root.addView(box)
         bodyHost.addView(Ui.scroll(c, root))
         refresher = {
+            NoteBar.show(this, "正在刷新专栏内容…")
             NewsSources.virtual(c) { list, _ ->
+                val oldY = Ui.findScrollView(bodyHost)?.scrollY ?: 0
                 box.removeAllViews()
                 list.forEach { box.addView(Ui.newsRow(c, it) { openEntry(it) }) }
+                if (oldY > 0) Ui.restoreScroll(bodyHost, oldY)
+                NoteBar.show(this, if (list.isEmpty()) "没有获取到新内容" else "已刷新 ${list.size} 条")
             }
         }
         refresher?.invoke()

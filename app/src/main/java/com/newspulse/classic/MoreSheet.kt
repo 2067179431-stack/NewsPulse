@@ -124,14 +124,23 @@ object MoreSheet {
         }
         listBox.addView(close)
 
+        // 4.0.13：真正把滚动区高度限制在屏幕 70% 内，而不是只写注释；
+        // 否则操作项多时整张卡片向上溢出，顶部几项跑到屏幕外点不到。
+        val dm = c.resources.displayMetrics
+        val maxScrollH = (dm.heightPixels * 0.70f).toInt().coerceAtLeast(Ui.dp(c, 220))
+        val measureW = (dm.widthPixels - Ui.dp(c, 24)).coerceAtLeast(1)
+        listBox.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(measureW, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+        )
+        val scrollH = listBox.measuredHeight.coerceIn(1, maxScrollH)
         val scroll = ScrollView(c).apply {
+            isVerticalScrollBarEnabled = false
             addView(listBox)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.MATCH_PARENT, scrollH
             )
         }
-        // 最多占屏 75%，超了内部滚
         card.addView(scroll)
 
         val overlay = FrameLayout(c).apply {

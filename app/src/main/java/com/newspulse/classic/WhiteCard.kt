@@ -69,19 +69,36 @@ object WhiteCard {
         })
         card.addView(head)
 
+        // 4.0.13：原因/说明放进限高滚动区，错误细节长时也能看到底部各操作按钮。
+        val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         lines.filter { it.isNotBlank() }.forEachIndexed { i, line ->
-            card.addView(Ui.text(a, line, 13f, Ui.SUB).apply {
+            body.addView(Ui.text(a, line, 13f, Ui.SUB).apply {
                 setLineSpacing(0f, 1.4f)
                 setPadding(0, if (i == 0) Ui.dp(a, 10) else Ui.dp(a, 5), 0, 0)
             })
         }
         if (code.isNotBlank()) {
-            card.addView(TextView(a).apply {
+            body.addView(TextView(a).apply {
                 text = code
                 setTextColor(Ui.MUTED)
                 textSize = 11.5f
                 typeface = android.graphics.Typeface.MONOSPACE
                 setPadding(0, Ui.dp(a, 12), 0, Ui.dp(a, 4))
+            })
+        }
+        if (body.childCount > 0) {
+            val dm = a.resources.displayMetrics
+            val maxBodyH = (dm.heightPixels * 0.45f).toInt().coerceAtLeast(Ui.dp(a, 100))
+            val w = (dm.widthPixels - Ui.dp(a, 40) - Ui.dp(a, 36)).coerceAtLeast(1)
+            body.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+            )
+            val h = body.measuredHeight.coerceIn(1, maxBodyH)
+            card.addView(android.widget.ScrollView(a).apply {
+                isVerticalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h)
+                addView(body)
             })
         }
 

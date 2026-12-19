@@ -37,6 +37,26 @@ import java.util.Locale
  * 模式内所有跳转都在 Hub 自己内部切页，绝不 startActivity 回标准 Activity。
  * 只有「打开播放页」「打开账户表单」两个独立功能页例外，且都是显式按钮。
  */
+/** 4.0.13：长辈/视障设置页通知权限行共用。已授权就打开系统通知设置，未授权就发起申请，保证点了一定有反馈。 */
+private fun openNotifyPermission(a: Activity) {
+    if (Notify.hasPermission(a)) {
+        try {
+            a.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, a.packageName))
+            NoteBar.show(a, "通知权限已开启，已打开系统通知设置")
+            A11y.announce(null, "通知权限已开启，已打开系统通知设置")
+        } catch (_: Exception) {
+            NoteBar.show(a, "通知权限已开启，无需重复申请")
+            A11y.announce(null, "通知权限已开启")
+        }
+    } else {
+        Notify.createChannels(a)
+        Notify.ensurePermission(a)
+        NoteBar.show(a, "已发起通知权限申请，请在系统弹窗中允许")
+        A11y.announce(null, "已发起通知权限申请，请在系统弹窗中允许")
+    }
+}
+
 class ElderHubActivity : ModeHubActivity() { override val elder = true }
 class BlindHubActivity : ModeHubActivity() { override val elder = false }
 
@@ -87,6 +107,37 @@ abstract class ModeHubActivity : AppCompatActivity() {
         // 5.4.4：离开长辈路由 stop + shutdown，防止语音实例卡死
         // v3.9：引擎全局持有，关闭单个页面不再释放，避免下一个模式读不出声。
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != Notify.REQ_PERM) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        render()
+        Notify.onPermissionResult(this, granted)
+    }
+
+    /** 4.0.13：重新检测不能只弹一句「已重新检测」，要真重跑网络判定并重绘状态。 */
+    private fun recheckLive() {
+        try { NoteBar.show(this, "正在重新检测网络与频道…") } catch (_: Exception) { }
+        try {
+            NetEnv.detect(this) { st ->
+                if (isFinishing || isDestroyed) return@detect
+                loadData()
+                render()
+                try {
+                    NoteBar.show(this, if (st.canPlay) "已重新检测：当前网络可播放内网直播源"
+                        else "已重新检测：${st.blockReason}")
+                } catch (_: Exception) { }
+                A11y.announce(null, if (st.canPlay) "重新检测完成，当前网络可以播放"
+                    else "重新检测完成，当前网络不能播放")
+            }
+        } catch (_: Exception) {
+            try { NoteBar.show(this, "重新检测失败，请稍后再试") } catch (_: Exception) { }
+        }
     }
     /** v3.8：给设置页切换盲文编码等状态后整页重绘，避免「音频变了画面没变」。 */
     fun redraw() { render() }
@@ -221,13 +272,14 @@ abstract class ModeHubActivity : AppCompatActivity() {
         val pageKey = "$elder:$page:$articleIndex:$channelIndex"
         val samePage = pageKey == lastPageKey
         lastPageKey = pageKey
+        val oldScroll = if (samePage) Ui.findScrollView(window.decorView)?.scrollY ?: 0 else 0
         val v: View = if (elder) when (page) {
             "home" -> ElderKit.home(this, entries, { go("article", article = it) },
                 { fetchLiveNews() },
                 { go(it) }, { forward -> ttsNav(forward) })
             "live" -> ElderKit.live(this, channels, channelIndex,
                 { go("live", channel = it) }, { openPlayer() }, { openExternal() },
-                { NoteBar.show(this, "已重新检测") }, { go(it) })
+                { recheckLive() }, { go(it) })
             "settings" -> ElderKit.settings(this, { go(it) }, { openAccount() },
                 { showModeDialog() }, { toggleNight() }, { toggleTts() },
                 { showWhatIsTts() }, { openAbout() }, { doLogout() },
@@ -242,7 +294,7 @@ abstract class ModeHubActivity : AppCompatActivity() {
             "home" -> BlindKit.home(this, { go(it) }, { readPage() }, { exitMode() })
             "live" -> BlindKit.live(this, channels, channelIndex,
                 { go("live", channel = it) }, { openPlayer() }, { openExternal() },
-                { NoteBar.show(this, "已重新检测") }, { go("home") })
+                { recheckLive() }, { go("home") })
             "settings" -> BlindKit.settings(this, { showModeDialog() },
                 { toggleTts() }, { showWhatIsTts() }, { toggleNight() },
                 { openAbout() }, { exitMode() }, { go("home") })
@@ -254,7 +306,10 @@ abstract class ModeHubActivity : AppCompatActivity() {
         }
         setContentView(v)
         if (!samePage) Ui.fadeIn(v, 240L)
-        else { v.animate().cancel(); v.alpha = 1f }
+        else {
+            v.animate().cancel(); v.alpha = 1f
+            if (oldScroll > 0) Ui.restoreScroll(v, oldScroll)
+        }
         A11y.attach(this)
     }
 
@@ -643,25 +698,39 @@ private object ElderKit {
         return pinned(c, scroll, nav(c, "live", onNav))
     }
 
-    /** V1.11 10.2：长辈版参数滑块，点击区 56dp、读屏可识别、变更即时生效。 */
+    /** V1.11 10.2：长辈版参数滑块，点击区 56dp、读屏可识别、显示当前值；松手后才触发 onCommit，拖动中不重建页面。 */
     private fun slider(c: Context, label: String, value: Float, min: Float,
-                       max: Float, onChange: (Float) -> Unit): LinearLayout {
+                       max: Float, display: (Float) -> String = { String.format(Locale.CHINA, "%.1f", it) },
+                       onChange: (Float) -> Unit, onCommit: (() -> Unit)? = null): LinearLayout {
         val box = Ui.vertical(c).apply {
             setPadding(Ui.dp(c, 20), Ui.dp(c, 10), Ui.dp(c, 20), Ui.dp(c, 10))
         }
-        box.addView(Ui.text(c, label, 22f, Ui.TEXT, true))
+        val head = Ui.horizontal(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(Ui.text(c, label, 22f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val valueText = Ui.text(c, display(value), 22f, Ui.ACCENT, true)
+        head.addView(valueText)
+        box.addView(head)
+        fun current(p: Int): Float = min + (max - min) * p / 100f
         val bar = SeekBar(c).apply {
             setMax(100)
             progress = (((value - min) / (max - min)) * 100f).toInt().coerceIn(0, 100)
             minimumHeight = Ui.dp(c, 56)
-            contentDescription = "$label 滑块，当前值 $value"
+            contentDescription = "$label 滑块，当前值 ${display(value)}"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    onChange(min + (max - min) * p / 100f)
+                    val v = current(p)
+                    valueText.text = display(v)
+                    sb?.contentDescription = "$label 滑块，当前值 ${display(v)}"
+                    onChange(v)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) { }
-                override fun onStopTrackingTouch(sb: SeekBar?) { }
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    sb?.let { sb.contentDescription = "$label 滑块，当前值 ${display(current(sb.progress))}" }
+                    onCommit?.invoke()
+                }
             })
         }
         box.addView(bar)
@@ -711,8 +780,8 @@ private object ElderKit {
 
         row("账号与安全", if (Account.isLoggedIn()) "已登录" else "未登录", onAccount)
         // v3.8：文字大小，拖动当场变，不用保存再退回来看效果。
-        body.addView(t(c, "文字大小（拖动当场变大）", 22f, Ui.TEXT, true,
-            read = "文字大小。向右拖下方滑块，屏幕上的字当场变大；向左变小。"))
+        body.addView(t(c, "文字大小（松手后生效）", 22f, Ui.TEXT, true,
+            read = "文字大小。向右拖下方滑块，松手后屏幕上的字变大；向左变小。"))
         val seek = SeekBar(c).apply {
             max = 100
             progress = Prefs.elderFontPercent()
@@ -732,24 +801,33 @@ private object ElderKit {
         })
         body.addView(seek)
         row("深色模式", if (Prefs.isNight()) "已开启" else "关闭", onNight)
-        row("通知权限", if (Notify.hasPermission(a)) "已开启" else "未开启 · 点此申请") {
-            Notify.ensurePermission(a)
+        row("通知权限", if (Notify.hasPermission(a)) "已开启 · 点此查看系统设置" else "未开启 · 点此申请") {
+            openNotifyPermission(a)
         }
         // ---- V1.11 10.2「长辈朗读设置」：仅当前模式为长辈版时可见 ----
         row("TTS 朗读总开关",
             if (Prefs.ttsGlobalEnable()) "开启（关闭后朗读按钮失效）" else "关闭", onTts)
-        body.addView(slider(c, "朗读语速 0.5~2.0", Prefs.ttsRate(), 0.5f, 2.0f) { v ->
-            Prefs.setTtsRate(v)
-            ElderTts.refreshParams()
-        })
-        body.addView(slider(c, "朗读音调 0.5~2.0", Prefs.ttsPitch(), 0.5f, 2.0f) { v ->
-            Prefs.setTtsPitch(v)
-            ElderTts.refreshParams()
-        })
-        body.addView(slider(c, "正文字号 0.9~1.6 倍", Prefs.elderFontScale(), 0.9f, 1.6f) { v ->
-            Prefs.setElderFontScale(v)
-            onRefresh()
-        })
+        body.addView(slider(c, "朗读语速 0.5~2.0", Prefs.ttsRate(), 0.5f, 2.0f,
+            display = { String.format(Locale.CHINA, "%.1f 倍", it) },
+            onChange = { v ->
+                Prefs.setTtsRate(v)
+                ElderTts.refreshParams()
+            },
+            onCommit = { A11y.announce(null, "朗读语速已改为 ${String.format(Locale.CHINA, "%.1f", Prefs.ttsRate())} 倍") }))
+        body.addView(slider(c, "朗读音调 0.5~2.0", Prefs.ttsPitch(), 0.5f, 2.0f,
+            display = { String.format(Locale.CHINA, "%.1f 倍", it) },
+            onChange = { v ->
+                Prefs.setTtsPitch(v)
+                ElderTts.refreshParams()
+            },
+            onCommit = { A11y.announce(null, "朗读音调已改为 ${String.format(Locale.CHINA, "%.1f", Prefs.ttsPitch())} 倍") }))
+        body.addView(slider(c, "正文字号 0.9~1.6 倍", Prefs.elderFontScale(), 0.9f, 1.6f,
+            display = { String.format(Locale.CHINA, "%.2f 倍", it) },
+            onChange = { v -> Prefs.setElderFontScale(v) },
+            onCommit = {
+                A11y.announce(null, "正文字号已改为 ${String.format(Locale.CHINA, "%.2f", Prefs.elderFontScale())} 倍")
+                onRefresh()
+            }))
         row("读完自动下一条", if (Prefs.ttsAutoNext()) "开启" else "关闭") {
             Prefs.setTtsAutoNext(!Prefs.ttsAutoNext())
             onRefresh()
@@ -760,6 +838,7 @@ private object ElderKit {
         row("动画效果", if (Ui.Anim.enabled) "开" else "关（降级）") {
             Ui.Anim.enabled = !Ui.Anim.enabled
             Prefs.setAnim(Ui.Anim.enabled)
+            onRefresh()
             NoteBar.show(a, "动画效果已" + (if (Ui.Anim.enabled) "开启" else "关闭"))
         }
 
@@ -1155,8 +1234,8 @@ private object BlindKit {
                     Braille.openAccessibilitySettings(a)
                 }),
             Triple("通知权限",
-                "当前${if (Notify.hasPermission(a)) "已开启" else "未开启"}，双击申请", {
-                    Notify.ensurePermission(a)
+                "当前${if (Notify.hasPermission(a)) "已开启" else "未开启"}，双击打开系统通知设置或发起申请", {
+                    openNotifyPermission(a)
                 }),
             Triple("关于本应用", "版本号 ${AppVer.DISPLAY}，双击打开", { onAbout() }),
             Triple("返回主菜单", "回到视障读屏版主菜单，双击返回", { onBack() })

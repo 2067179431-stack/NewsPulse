@@ -101,12 +101,7 @@ class AccountActivity : AppCompatActivity() {
             view.animate().cancel(); view.alpha = 1f
             lastServiceKey = ServiceStatus.current.checked.toString() + ":" + ServiceStatus.current.service
             val y = savedScrollY
-            if (y > 0) {
-                view.post {
-                    val sv = findScroll(view)
-                    if (sv != null && sv.height > 0) sv.scrollTo(0, y)
-                }
-            }
+            if (y > 0) Ui.restoreScroll(view, y)
         }
     }
 
@@ -439,14 +434,31 @@ class AccountActivity : AppCompatActivity() {
                 render()
             }
         })
-        g1.addView(V4.row(c, SessionText.LOCAL_ACCOUNT_ROW, Account.localName().ifBlank { "未注册" }))
+        val localAccName = Account.localName().ifBlank { "未注册" }
+        g1.addView(V4.row(c, SessionText.LOCAL_ACCOUNT_ROW, localAccName) {
+            if (localAccName == "未注册") {
+                Dialogs.toast(this, "尚未设置本地账号")
+            } else {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("本地账号", localAccName))
+                Dialogs.toast(this, "本地账号已复制")
+            }
+        })
         val onName = Account.onlineName()
-        g1.addView(V4.row(c, SessionText.ONLINE_ACCOUNT_ROW,
-            when {
-                onName.isBlank() -> "未登录在线服务"
-                live -> onName
-                else -> "$onName（上次在线账号，当前未连接）"
-            }))
+        val onShown = when {
+            onName.isBlank() -> "未登录在线服务"
+            live -> onName
+            else -> "$onName（上次在线账号，当前未连接）"
+        }
+        g1.addView(V4.row(c, SessionText.ONLINE_ACCOUNT_ROW, onShown) {
+            if (onName.isBlank()) {
+                Dialogs.toast(this, "未登录在线服务")
+            } else {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("在线账号", onName))
+                Dialogs.toast(this, "在线账号已复制")
+            }
+        })
         page.addView(g1)
 
         // 外观（4.0.11：墙纸已移除，只保留头像）

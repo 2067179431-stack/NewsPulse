@@ -92,9 +92,15 @@ class NfcTransferActivity : AppCompatActivity() {
         pendingIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, NfcTransferActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            if (Build.VERSION.SDK_INT >= 23)
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            else PendingIntent.FLAG_UPDATE_CURRENT
+            // 4.0.13：Android 12+ 的 NFC 前台调度要求 PendingIntent 可被系统写入 Tag 数据，
+            // 用 FLAG_IMMUTABLE 会在 enableForegroundDispatch 抛异常导致贴卡完全没反应。
+            when {
+                Build.VERSION.SDK_INT >= 31 ->
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                Build.VERSION.SDK_INT >= 23 ->
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                else -> PendingIntent.FLAG_UPDATE_CURRENT
+            }
         )
     }
 

@@ -501,6 +501,11 @@ class PlayerActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
         })
+        // 4.0.13：大圆标也能点按播放/暂停，不用只找底部小按钮
+        discWrap.isClickable = true
+        discWrap.isFocusable = true
+        discWrap.contentDescription = "播放或暂停音频"
+        discWrap.setOnClickListener { v -> Motion.pop(v); togglePlay() }
         root.addView(discWrap)
 
         // 正在直播胶囊
@@ -719,6 +724,11 @@ class PlayerActivity : AppCompatActivity() {
         videoOverlay = overlay
         playBtn = overlay
         wrap.addView(overlay)
+        // 4.0.13：点画面任意位置都能播放/暂停；全屏时由 texture 自己的点击接管显示控制条
+        wrap.isClickable = true
+        wrap.isFocusable = true
+        wrap.contentDescription = "视频播放画面区，点按播放或暂停"
+        wrap.setOnClickListener { v -> Motion.pop(v); togglePlay() }
         videoWrap = wrap
         page.addView(wrap)
 
@@ -990,6 +1000,8 @@ class PlayerActivity : AppCompatActivity() {
         val next = ((cur + delta) % list.size + list.size) % list.size
         val ch = list[next]
         val canLive = NetEnv.current.canPlay && ch.enabled && ch.lanUrl.isNotBlank()
+        // 4.0.13：先停掉旧音频再切频道，避免旧页面 onDestroy 因「后台续播」分支保留播放器导致双声。
+        try { playing = false; releasePlayer() } catch (_: Exception) { }
         val j = Intent(this, PlayerActivity::class.java)
         j.putExtra("url", if (canLive) ch.lanUrl else "demo://audio")
         j.putExtra("audio", true)
@@ -1635,6 +1647,7 @@ class PlayerActivity : AppCompatActivity() {
         fsChrome = null
         fsPlayBtn = null
         texture?.setOnClickListener(null)
+        texture?.isClickable = false
     }
 
     /** 全屏时按系统返回键 = 退出全屏，不直接退出应用。 */
@@ -2654,43 +2667,63 @@ class PlayerActivity : AppCompatActivity() {
     /** 后台播放弹窗：按最初那套卡片骨架，三按钮确认，不再用系统 AlertDialog。 */
     private fun showBackgroundDialog() {
         // v3.8.10：广播是「收听」、视频是「观看」，两套说法分开；
-        // 并把常亮规则写进说明，用户不用猜为什么广播可以熄屏。
-        val verb = if (audio) "收听" else "观看"
-        val keepLine = if (audio)
-            "广播收听时屏幕可以熄灭，声音会继续；本页不会强制常亮。"
-        else
-            "视频播放时本页保持屏幕常亮，不会自动熄屏。"
-        ChoiceCard.show(
-            this, SelfCheck.LEVEL_BLUE, "后台播放",
-            listOf(
-                "按 Home 键或锁屏后，是否继续$verb「$name」？",
-                "开启后媒体控制会常驻通知栏，可暂停或停止并退出；新闻通知静默不响铃。",
-                "选「仅在本页$verb」则切到后台即停止，不挂通知栏。",
-                keepLine
-            ),
-            listOf(
-                "后台继续$verb" to {
-                    Prefs.setAudioKeepAlive(true)
-                    val shown = PlaybackService.start(this@PlayerActivity, name,
-                        currentProgram(), intent.extras)
-                    showHint(if (shown)
-                        "已开启后台继续$verb，通知栏已出现播放控制，可暂停或停止并退出"
-                    else
-                        "未开启通知权限：后台仍会继续$verb，但通知栏不显示控制。可在系统设置里开启本应用通知")
-                },
-                "仅在本页$verb" to {
-                    Prefs.setAudioKeepAlive(false)
-                    // 只关后台服务与通知，前台这一页继续播，不掐声音
-                    PlaybackService.stop(this@PlayerActivity, false)
-                    showHint("已设为仅在本页$verb，切到后台即停止")
-                },
-                "不再提示" to { Prefs.setBgPromptShown(true) }
+        // 4.0.13：视频切后台只暂停画面，不再假装能后台“观看”；要后台继续听可由这里直接切音频页。
+        if (audio) {
+            ChoiceCard.show(
+                this, SelfCheck.LEVEL_BLUE, "后台播放",
+                listOf(
+                    "按 Home 键或锁屏后，是否继续收听「$name」？",
+                    "开启后媒体控制会常驻通知栏，可暂停或停止并退出；新闻通知静默不响铃。",
+                    "选「仅在本页收听」则切到后台即停止，不挂通知栏。",
+                    "广播收听时屏幕可以熄灭，声音会继续；本页不会强制常亮。"
+                ),
+                listOf(
+                    "后台继续收听" to {
+                        Prefs.setAudioKeepAlive(true)
+                        val shown = PlaybackService.start(this@PlayerActivity, name,
+                            currentProgram(), intent.extras)
+                        showHint(if (shown)
+                            "已开启后台继续收听，通知栏已出现播放控制，可暂停或停止并退出"
+                        else
+                            "未开启通知权限：后台仍会继续收听，但通知栏不显示控制。可在系统设置里开启本应用通知")
+                    },
+                    "仅在本页收听" to {
+                        Prefs.setAudioKeepAlive(false)
+                        PlaybackService.stop(this@PlayerActivity, false)
+                        showHint("已设为仅在本页收听，切到后台即停止")
+                    },
+                    "不再提示" to { Prefs.setBgPromptShown(true) }
+                )
             )
-        )
-        // 弹窗一出现就完整报一次，读屏用户不用自己找
-        A11y.announce(null,
-            "后台播放选择。按返回键或锁屏后，是否继续$verb $name。共三个选项：" +
-                "后台继续$verb、仅在本页$verb、不再提示。" + keepLine)
+            A11y.announce(null,
+                "后台播放选择。按返回键或锁屏后，是否继续收听 $name。共三个选项：" +
+                    "后台继续收听、仅在本页收听、不再提示。广播收听时屏幕可以熄灭，声音会继续。")
+        } else {
+            ChoiceCard.show(
+                this, SelfCheck.LEVEL_BLUE, "后台播放",
+                listOf(
+                    "视频切到后台或锁屏后画面会暂停，避免系统回收画面导致闪退。",
+                    "如果想在后台只听声音，可以切换到「听音频」播放页；音频页支持后台继续收听与通知栏控制。",
+                    "在当前页面观看时屏幕保持常亮，不会自动熄屏。"
+                ),
+                listOf(
+                    "切换到听音频" to {
+                        Prefs.setAudioKeepAlive(true)
+                        showHint("正在切换到音频播放页，后台会继续播放声音")
+                        switchToAudio()
+                    },
+                    "仅在本页观看" to {
+                        Prefs.setAudioKeepAlive(false)
+                        PlaybackService.stop(this@PlayerActivity, false)
+                        Prefs.setBgPromptShown(true)
+                        showHint("已设为仅在本页观看，切到后台画面会暂停")
+                    },
+                    "不再提示" to { Prefs.setBgPromptShown(true) }
+                )
+            )
+            A11y.announce(null,
+                "后台播放说明。视频切到后台画面会暂停。共三个选项：切换到听音频、仅在本页观看、不再提示。")
+        }
     }
 
     /** 通知栏副标题：当前频道的真实节目，没有就写形态。 */
@@ -2752,6 +2785,8 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         try {
+            // 4.0.13：切页前先暂停旧视频，避免新音频页起来的一瞬间两路同时出声。
+            try { if (playing) { exo?.pause(); vlcPlayer?.pause(); player?.pause(); playing = false } } catch (_: Exception) { }
             val j = Intent(this, PlayerActivity::class.java)
             j.putExtra("url", url)
             j.putExtra("audio", true)

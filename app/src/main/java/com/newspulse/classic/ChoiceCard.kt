@@ -63,23 +63,48 @@ object ChoiceCard {
         })
         card.addView(head)
 
-        lines.forEachIndexed { i, line ->
-            card.addView(Ui.text(c, line, 13f, Ui.SUB).apply {
-                setLineSpacing(0f, 1.4f)
-                setPadding(0, if (i == 0) Ui.dp(c, 10) else Ui.dp(c, 5), 0, 0)
+        // 4.0.13：长文案放卡片内滚动并限制高度，避免卡片超过屏幕把按钮顶出屏幕点不到。
+        if (lines.isNotEmpty()) {
+            val body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            lines.forEachIndexed { i, line ->
+                body.addView(Ui.text(c, line, 13f, Ui.SUB).apply {
+                    setLineSpacing(0f, 1.4f)
+                    setPadding(0, if (i == 0) Ui.dp(c, 10) else Ui.dp(c, 5), 0, 0)
+                })
+            }
+            val dm = c.resources.displayMetrics
+            val maxBodyH = (dm.heightPixels * 0.50f).toInt().coerceAtLeast(Ui.dp(c, 120))
+            val w = (dm.widthPixels - Ui.dp(c, 40) - Ui.dp(c, 36)).coerceAtLeast(1)
+            body.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+            )
+            val h = body.measuredHeight.coerceIn(1, maxBodyH)
+            card.addView(android.widget.ScrollView(c).apply {
+                isVerticalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h)
+                addView(body)
             })
         }
 
-        val row = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // 4.0.13：3 个及以上选项改为竖排整行按钮，避免横排挤成一团点不准。
+        val verticalActions = realActions.size > 2
+        val actionsBox = LinearLayout(c).apply {
+            orientation = if (verticalActions) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             setPadding(0, Ui.dp(c, 14), 0, 0)
         }
         realActions.forEachIndexed { idx, (label, act) ->
             val primary = idx == realActions.lastIndex
             val btn: TextView = if (primary) V4.primaryButton(c, ModeUi.actionLabel(label)) { }
             else V4.outlineButton(c, ModeUi.actionLabel(label)) { }
-            btn.layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply {
-                setMargins(if (idx == 0) 0 else Ui.dp(c, 8), 0, 0, 0)
+            btn.layoutParams = if (verticalActions) {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 46)
+                ).apply { setMargins(0, if (idx == 0) 0 else Ui.dp(c, 8), 0, 0) }
+            } else {
+                LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply {
+                    setMargins(if (idx == 0) 0 else Ui.dp(c, 8), 0, 0, 0)
+                }
             }
             btn.setOnClickListener {
                 ModeUi.confirmBuzz(a)
@@ -92,9 +117,9 @@ object ChoiceCard {
                 }
                 act()
             }
-            row.addView(btn)
+            actionsBox.addView(btn)
         }
-        card.addView(row)
+        card.addView(actionsBox)
 
         val overlay = FrameLayout(c).apply {
             layoutParams = FrameLayout.LayoutParams(

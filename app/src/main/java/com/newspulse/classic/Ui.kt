@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -841,6 +842,64 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
         bindAvatar(this, preset)
     }
 
+    /** 找页面里第一个纵向 ScrollView（SwipeRefreshLayout 内的也算）。 */
+    fun findScrollView(v: View?): ScrollView? {
+        if (v == null) return null
+        if (v is ScrollView) return v
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                val hit = findScrollView(v.getChildAt(i))
+                if (hit != null) return hit
+            }
+        }
+        return null
+    }
+
+    /**
+     * 4.0.13：重建页面后恢复滚动位置。
+     * 旧写法只在 post 里 scrollTo 一次，此时 setContentView 还没完成测量，scrollTo 会被
+     * ScrollView 夹回 0，表现出来就是点按钮/改设置后页面跳回最上面。
+     * 这里等宽高有效后再滚，并在布局稳定后补两次，防止子视图异步刷新把位置顶掉。
+     */
+    fun restoreScroll(root: View?, y: Int) {
+        if (root == null || y <= 0) return
+        val sv = findScrollView(root) ?: return
+        fun canScroll(): Boolean {
+            if (sv.height <= 0 || sv.childCount <= 0) return false
+            val child = sv.getChildAt(0) ?: return false
+            return child.height > 0
+        }
+        fun apply() {
+            if (!canScroll()) return
+            try { sv.scrollTo(0, y) } catch (_: Exception) { }
+        }
+        val listener = object : ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                if (!canScroll()) return
+                apply()
+                try { sv.viewTreeObserver.removeOnGlobalLayoutListener(this) } catch (_: Exception) { }
+            }
+        }
+        sv.post {
+            if (canScroll()) apply()
+            else {
+                try { sv.viewTreeObserver.addOnGlobalLayoutListener(listener) } catch (_: Exception) { }
+            }
+        }
+        // 兼容测量/异步子项晚到：补两次，但仅在用户还没主动滚动时兜底。
+        sv.postDelayed({ if (canScroll()) { try { sv.scrollTo(0, y) } catch (_: Exception) { } } }, 80L)
+        sv.postDelayed({
+            if (canScroll()) {
+                val max = (sv.getChildAt(0).height - sv.height).coerceAtLeast(0)
+                val target = y.coerceAtMost(max)
+                // 只有仍停在顶部/明显偏离时才补，避免盖掉用户刚做的滚动
+                if (sv.scrollY == 0 && target > 0) {
+                    try { sv.scrollTo(0, target) } catch (_: Exception) { }
+                }
+            }
+        }, 240L)
+    }
+
     /** 老设备动画降级开关：系统「减少动画」或 API<21 时关闭。 */
     object Anim {
         var enabled: Boolean = true
@@ -873,7 +932,7 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
                 android.provider.Settings.Global.getFloat(
                     c.contentResolver,
                     android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
-                ) > 0f
+                ) > 0f && Prefs.animEnabled()
         }
     }
 }

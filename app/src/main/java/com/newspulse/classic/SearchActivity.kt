@@ -62,14 +62,7 @@ class SearchActivity : AppCompatActivity() {
         val body = Ui.vertical(c).apply {
             setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 24))
         }
-        historyBox = Ui.horizontal(c).apply {
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 8))
-            layoutParams = lp
-        }
+        historyBox = Ui.horizontal(c)
         body.addView(Ui.text(c, "历史搜索", 12f, Ui.MUTED, true).apply {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -78,7 +71,18 @@ class SearchActivity : AppCompatActivity() {
             lp.setMargins(Ui.dp(c, 12), Ui.dp(c, 4), 0, 0)
             layoutParams = lp
         })
-        body.addView(historyBox)
+        // 4.0.13：历史词最多 8 个 +「清空」，原来横向 LinearLayout 超出屏幕被裁掉，
+        // 后面的词和清空按钮根本点不到；改成横向滚动容器。
+        body.addView(android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(Ui.dp(c, 12), Ui.dp(c, 4), Ui.dp(c, 12), Ui.dp(c, 8))
+            layoutParams = lp
+            addView(historyBox)
+        })
 
         countLine = Ui.text(c, "", 11f, Ui.SUB).apply {
             val lp = LinearLayout.LayoutParams(

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -805,9 +806,6 @@ object HomePages {
                 setOnClickListener { h.openAccount() }
             })
         })
-        acc.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
-            // 点击卡片空白区域也能进入账户页
-        }
         acc.setOnClickListener { h.openAccount() }
         page.addView(acc)
 
@@ -860,13 +858,21 @@ object HomePages {
 
     fun favorite(h: Host): View {
         val c = h.ctx()
-        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 16)) }
-        root.addView(Ui.text(c, "我的收藏", 24f, Ui.TEXT, true).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6))
-        })
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+        val asList = c as? ListActivity
+        if (asList != null) {
+            root.addView(V4.topBar(c, "我的收藏", { Ui.exit(asList) }))
+        } else {
+            root.addView(Ui.text(c, "我的收藏", 24f, Ui.TEXT, true).apply {
+                setPadding(Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6))
+            })
+        }
         val rows = Ui.vertical(c)
         root.addView(rows)
         fun renderFavs() {
+            val rootView = rows.rootView
+            val sv = Ui.findScrollView(rootView)
+            val oldY = sv?.scrollY ?: 0
             rows.removeAllViews()
             val favs = RssHub.favorites()
             if (favs.isEmpty()) {
@@ -877,9 +883,13 @@ object HomePages {
                 favs.forEach { n ->
                     val e = Entry(n.id, n.title, n.summary, n.source, "", n.link)
                     rows.addView(Ui.newsRow(c, e) { h.openDetail(it) })
-                    rows.addView(Ui.text(c, "取消收藏", 12f, Ui.DANGER).apply {
-                        setPadding(Ui.dp(c, 20), Ui.dp(c, 2), 0, Ui.dp(c, 8))
+                    rows.addView(Ui.text(c, "取消收藏", 12.5f, Ui.DANGER, true).apply {
+                        // 4.0.13：加大点按区域，避免原来 12sp 小字很难点中
+                        setPadding(Ui.dp(c, 20), Ui.dp(c, 8), Ui.dp(c, 20), Ui.dp(c, 10))
+                        minimumHeight = Ui.dp(c, 36)
+                        gravity = Gravity.CENTER_VERTICAL
                         isClickable = true; isFocusable = true
+                        contentDescription = "取消收藏，${n.title}"
                         setOnClickListener {
                             RssHub.saveFavorites(RssHub.favorites().filterNot { it.id == n.id })
                             renderFavs()
@@ -888,6 +898,7 @@ object HomePages {
                     })
                 }
             }
+            if (oldY > 0) Ui.restoreScroll(rootView, oldY)
         }
         renderFavs()
         return static(Ui.scroll(c, root))
@@ -895,13 +906,14 @@ object HomePages {
 
     fun message(h: Host): View {
         val c = h.ctx()
-        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 16)) }
-        root.addView(Ui.text(c, "消息", 24f, Ui.TEXT, true).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6))
-        })
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+        root.addView(V4.topBar(c, "消息", { (c as? Activity)?.let { Ui.exit(it) } }))
         val box = Ui.vertical(c)
         root.addView(box)
         fun fill() {
+            val rootView = box.rootView
+            val sv = Ui.findScrollView(rootView)
+            val oldY = sv?.scrollY ?: 0
             box.removeAllViews()
             val notices = OnlineContent.notices(c)
             if (notices.isEmpty()) {
@@ -924,6 +936,16 @@ object HomePages {
                     if (n.time.isNotEmpty()) card.addView(Ui.text(c, n.time, 11f, Ui.MUTED).apply {
                         setPadding(0, Ui.dp(c, 5), 0, 0)
                     })
+                    val actMsg = c as? Activity
+                    if (actMsg != null) {
+                        card.isClickable = true; card.isFocusable = true
+                        card.contentDescription = n.title + "，" + n.body + "，双击查看"
+                        card.setOnClickListener {
+                            ChoiceCard.show(actMsg, SelfCheck.LEVEL_BLUE, n.title,
+                                listOf(n.body, if (n.time.isNotEmpty()) n.time else "刚刚"),
+                                listOf("知道了" to { }))
+                        }
+                    }
                     box.addView(card)
                 }
             }
@@ -932,7 +954,23 @@ object HomePages {
             sys.addView(Ui.text(c, "启动自检与降级状态会在这里留痕", 12f, Ui.SUB).apply {
                 setPadding(0, Ui.dp(c, 5), 0, 0)
             })
+            val actSys = c as? Activity
+            if (actSys != null) {
+                sys.isClickable = true; sys.isFocusable = true
+                sys.contentDescription = "系统通知，启动自检与降级状态会在这里留痕，双击查看"
+                sys.setOnClickListener {
+                    val snapNow = ServiceStatus.current
+                    ChoiceCard.show(actSys, SelfCheck.LEVEL_BLUE, "系统通知",
+                        listOf(
+                            "启动自检与降级状态会在这里留痕。",
+                            "在线服务：" + if (snapNow.checked && snapNow.service) "已连接" else "未连接（本地功能照常可用）",
+                            "可在「更多工具 → 通知与公告」查看逐条通知记录。"
+                        ),
+                        listOf("知道了" to { }))
+                }
+            }
             box.addView(sys)
+            if (oldY > 0) Ui.restoreScroll(rootView, oldY)
         }
         fill()
         OnlineContent.fetch(c) { fill() }
@@ -942,22 +980,10 @@ object HomePages {
 
     fun notifications(h: Host): View {
         val c = h.ctx()
-        val root = Ui.vertical(c).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 18)) }
-        root.addView(Ui.horizontal(c).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 8))
-            addView(V4.iconBox(c, "🔔", Ui.ACCENT, 44).apply {
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 44), Ui.dp(c, 44)).apply {
-                    setMargins(0, 0, Ui.dp(c, 12), 0)
-                }
-            })
-            val col = Ui.vertical(c).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            col.addView(Ui.text(c, "通知", 22f, Ui.TEXT, true))
-            col.addView(Ui.text(c, "系统通知与公告", 12f, Ui.SUB).apply {
-                setPadding(0, Ui.dp(c, 2), 0, 0)
-            })
-            addView(col)
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 18)) }
+        root.addView(V4.topBar(c, "通知", { (c as? Activity)?.let { Ui.exit(it) } }))
+        root.addView(Ui.text(c, "系统通知与公告", 12f, Ui.MUTED).apply {
+            setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 8))
         })
         val snap = ServiceStatus.current
         val items = listOf(
@@ -985,6 +1011,16 @@ object HomePages {
             card.addView(Ui.text(c, s, 12.5f, Ui.SUB).apply {
                 setPadding(Ui.dp(c, 18), Ui.dp(c, 5), 0, 0)
             })
+            val actN = c as? Activity
+            if (actN != null) {
+                card.isClickable = true; card.isFocusable = true
+                card.contentDescription = "$t，$s，$tm，双击查看"
+                card.setOnClickListener {
+                    ChoiceCard.show(actN, SelfCheck.LEVEL_BLUE, t,
+                        listOf(s, tm, "本地通知留痕，不会上传个人数据。"),
+                        listOf("知道了" to { }))
+                }
+            }
             root.addView(card)
         }
         return static(Ui.scroll(c, root))
@@ -993,29 +1029,46 @@ object HomePages {
     // ---------- 显示与朗读设置 ----------
 
     private fun sliderRow(
-        c: Context, title: String, valueLabel: String, value: Int, min: Int, max: Int,
-        onChange: (Int) -> Unit
-    ): LinearLayout = Ui.vertical(c).apply {
-        setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
-        addView(Ui.horizontal(c).apply {
-            addView(Ui.text(c, title, 15f, Ui.TEXT, true).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(Ui.text(c, valueLabel, 12.5f, Ui.ACCENT, true))
-        })
-        addView(SeekBar(c).apply {
+        c: Context, title: String, valueLabel: String, value: Int, min: Int, max: Int, step: Int,
+        onMove: (Int, TextView) -> Unit = { _, _ -> }, onCommit: (Int) -> Unit
+    ): LinearLayout {
+        val valueView = Ui.text(c, valueLabel, 12.5f, Ui.ACCENT, true)
+        fun snap(raw: Int): Int {
+            val s = ((raw + step / 2) / step) * step
+            return s.coerceIn(min, max)
+        }
+        val bar = SeekBar(c).apply {
             this.max = max - min
             progress = (value - min).coerceIn(0, max - min)
             progressTintList = android.content.res.ColorStateList.valueOf(Ui.accentFill)
             thumbTintList = android.content.res.ColorStateList.valueOf(Ui.accentFill)
+            contentDescription = "$title，当前 $valueLabel，可拖动调整"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) { }
+                override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val v = snap(min + p)
+                    valueView.text = "$v%"
+                    onMove(v, valueView)
+                }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) { }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    onChange(min + (seekBar?.progress ?: 0))
+                    val v = snap(min + (seekBar?.progress ?: 0))
+                    valueView.text = "$v%"
+                    onMove(v, valueView)
+                    onCommit(v)
                 }
             })
-        })
+        }
+        return Ui.vertical(c).apply {
+            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
+            addView(Ui.horizontal(c).apply {
+                addView(Ui.text(c, title, 15f, Ui.TEXT, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(valueView)
+            })
+            addView(bar)
+        }
     }
 
     fun settings(h: Host): View {
@@ -1023,11 +1076,9 @@ object HomePages {
         val act = c as? Activity
         val page = Ui.vertical(c).apply {
             setBackgroundColor(Ui.pageBg)
-            setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 24))
+            setPadding(0, 0, 0, Ui.dp(c, 24))
         }
-        page.addView(Ui.text(c, "显示与朗读设置", 24f, Ui.TEXT, true).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 8))
-        })
+        page.addView(V4.topBar(c, "显示与朗读设置", { act?.let { Ui.exit(it) } }))
 
         // 在线服务
         page.addView(Ui.section(c, "在线服务"))
@@ -1088,13 +1139,19 @@ object HomePages {
         val mode = Prefs.themeMode()
         listOf("auto" to "跟随系统", "light" to "浅色", "dark" to "深色").forEachIndexed { i, (id, label) ->
             themeRow.addView(V4.chip(c, label, id == mode) {
+                val before = Prefs.isNight()
                 Prefs.setThemeMode(id)
+                val after = Prefs.isNight()
                 Ui.applyNight(c)
                 when (id) {
                     "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
                     "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
                     else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
                 }
+                h.note("主题已切换为「$label」")
+                // 4.0.13：如果切换前后实际深浅没变，AppCompat 不会重建，选中胶囊会像点了没反应；
+                // 手动重建一次刷新三枚胶囊，滚动位置由 ListActivity 的可靠恢复接住。
+                if (before == after && act != null) act.recreate()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 36), 1f).apply {
                     setMargins(0, 0, if (i < 2) Ui.dp(c, 8) else 0, 0)
@@ -1107,16 +1164,30 @@ object HomePages {
         })
         val fontRow = Ui.horizontal(c).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
         val curFont = Prefs.fontPercent()
+        val fontChips = mutableListOf<Pair<Int, TextView>>()
+        fun paintFontChips(selected: Int) {
+            fontChips.forEach { (v, tv) ->
+                val on = v == selected
+                tv.setTextColor(if (on) Ui.WHITE else Ui.SUB)
+                tv.background = if (on) Ui.shape(c, Ui.accentFill, 0, 18)
+                else Ui.shape(c, 0x00000000, Ui.STROKE, 18, 1)
+                tv.contentDescription = if (on) "${tv.text}，已选中" else "${tv.text}"
+            }
+        }
         listOf("标准" to 100, "大字" to 115, "特大" to 130).forEachIndexed { i, (label, v) ->
-            fontRow.addView(V4.chip(c, label, curFont == v) {
+            val chip = V4.chip(c, label, curFont == v) {
                 Prefs.setFontPercent(v)
+                paintFontChips(v)
+                // 4.0.13：立即整页刷新字号，同时滚动位置由页面刷新逻辑保留
                 h.refreshPage()
                 h.note("字号已切换为${label}（$v%）")
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 36), 1f).apply {
                     setMargins(0, 0, if (i < 2) Ui.dp(c, 8) else 0, 0)
                 }
-            })
+            }
+            fontChips.add(v to chip)
+            fontRow.addView(chip)
         }
         themeCard.addView(fontRow)
         page.addView(themeCard)
@@ -1124,21 +1195,44 @@ object HomePages {
         // 朗读
         page.addView(Ui.section(c, "朗读"))
         val readCard = V4.card(c, 0)
-        val fontLabel = TextView(c)
-        val btnLabel = TextView(c)
-        readCard.addView(sliderRow(c, "文字大小", "${Prefs.fontPercent()}%", Prefs.fontPercent(), 85, 130) { v ->
-            val step = ((v + 2) / 5) * 5
-            Prefs.setFontPercent(step)
-            fontLabel.text = "${step}%"
-            h.note("文字大小已设为 ${step}%")
-        })
+        var curFontP = Prefs.fontPercent()
+        var curBtnP = Prefs.btnFontPercent()
+        var previewTitleRef: TextView? = null
+        var previewBodyRef: TextView? = null
+        val previewBtnRefs = mutableListOf<TextView>()
+        fun applyPreview() {
+            previewTitleRef?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f * curFontP / 100f)
+            previewBodyRef?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * curFontP / 100f)
+            previewBtnRefs.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * curBtnP / 100f) }
+        }
+        // 4.0.13：滑块的值标签原来是两个从未加入布局的隐藏 TextView，拖动时页面看不到任何变化。
+        // 现在直接更新滑杆行里的可见标签 + 下方预览，并只在松手时落盘提示。
+        readCard.addView(sliderRow(c, "文字大小", "${Prefs.fontPercent()}%", curFontP, 85, 130, 5,
+            onMove = { v, _ ->
+                curFontP = v
+                paintFontChips(v)
+                applyPreview()
+            },
+            onCommit = { v ->
+                curFontP = v
+                Prefs.setFontPercent(v)
+                applyPreview()
+                h.refreshPage()
+                h.note("文字大小已设为 ${v}%")
+            }))
         readCard.addView(Ui.divider(c))
-        readCard.addView(sliderRow(c, "按钮文字", "${Prefs.btnFontPercent()}%", Prefs.btnFontPercent(), 90, 115) { v ->
-            val step = (((v + 2) / 5) * 5).coerceIn(90, 115)
-            Prefs.setBtnFontPercent(step)
-            btnLabel.text = "${step}%"
-            h.note("按钮文字已设为 ${step}%")
-        })
+        readCard.addView(sliderRow(c, "按钮文字", "${Prefs.btnFontPercent()}%", curBtnP, 90, 115, 5,
+            onMove = { v, _ ->
+                curBtnP = v
+                applyPreview()
+            },
+            onCommit = { v ->
+                curBtnP = v
+                Prefs.setBtnFontPercent(v)
+                applyPreview()
+                h.refreshPage()
+                h.note("按钮文字已设为 ${v}%")
+            }))
         page.addView(readCard)
 
         // 预览卡
@@ -1147,48 +1241,65 @@ object HomePages {
         val previewTitle = Ui.text(c, "今天的新闻", 22f, Ui.TEXT, true).apply {
             setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4))
         }
-        previewTitle.tag = fontLabel
-        fontLabel.text = "${Prefs.fontPercent()}%"
-        btnLabel.text = "${Prefs.btnFontPercent()}%"
+        previewTitleRef = previewTitle
         prev.addView(previewTitle)
-        prev.addView(Ui.text(c, "这是正文字号的显示效果。拖动上面的滑块可以调整文字和按钮大小，点击按钮立即朗读。", 14f, Ui.SUB))
-        prev.addView(Ui.horizontal(c).apply {
+        val previewBody = Ui.text(c,
+            "这是正文字号的显示效果。拖动上面的滑块可以调整文字和按钮大小，点击按钮立即朗读。",
+            14f, Ui.SUB)
+        previewBodyRef = previewBody
+        prev.addView(previewBody)
+        var ttsToggleBtn: TextView? = null
+        val previewActions = Ui.horizontal(c).apply {
             setPadding(0, Ui.dp(c, 12), 0, 0)
-            addView(V4.primaryButton(c, "🔊 朗读这条", {
-                val on = !Prefs.ttsEnabled()
-                Prefs.setTtsEnabled(on)
-                if (on) {
-                    ElderTts.speak("今天的新闻。这是正文字号的显示效果。")
-                    h.refreshPage()
-                    h.note("朗读已开启")
-                } else {
-                    ElderTts.stop()
-                    h.refreshPage()
-                    h.note("朗读已关闭")
+            val speakBtn = V4.primaryButton(c, "🔊 朗读这条", {
+                if (!Prefs.ttsEnabled()) {
+                    Prefs.setTtsEnabled(true)
+                    ttsToggleBtn?.text = "朗读：开"
+                    ttsToggleBtn?.contentDescription = "朗读已开启，点击关闭"
                 }
+                ElderTts.speak("今天的新闻。这是正文字号的显示效果。")
+                h.note("正在朗读预览")
             }).apply {
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 44), 1f).apply {
                     setMargins(0, 0, Ui.dp(c, 8), 0)
                 }
-            })
-            addView(V4.outlineButton(c, if (Prefs.ttsEnabled()) "朗读：开" else "朗读：关", {
-                Prefs.setTtsEnabled(!Prefs.ttsEnabled())
-                if (!Prefs.ttsEnabled()) ElderTts.stop()
-                h.refreshPage()
-                h.note(if (Prefs.ttsEnabled()) "朗读已开启" else "朗读已关闭")
+            }
+            previewBtnRefs.add(speakBtn)
+            addView(speakBtn)
+            val toggleBtn = V4.outlineButton(c, if (Prefs.ttsEnabled()) "朗读：开" else "朗读：关", {
+                val on = !Prefs.ttsEnabled()
+                Prefs.setTtsEnabled(on)
+                if (!on) ElderTts.stop()
+                ttsToggleBtn?.text = if (on) "朗读：开" else "朗读：关"
+                ttsToggleBtn?.contentDescription = if (on) "朗读已开启，点击关闭" else "朗读已关闭，点击开启"
+                h.note(if (on) "朗读已开启" else "朗读已关闭")
             }).apply {
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 44), 1f)
-            })
-        })
+            }
+            ttsToggleBtn = toggleBtn
+            previewBtnRefs.add(toggleBtn)
+            addView(toggleBtn)
+        }
+        prev.addView(previewActions)
+        applyPreview()
         page.addView(prev)
 
         // 其它显示与系统入口
         page.addView(Ui.section(c, "更多设置"))
         val other = V4.card(c, 4)
-        other.addView(V4.row(c, "通知权限", if (Notify.hasPermission(c)) "已开启" else "未开启 · 点此申请", rightText = "", onClick = {
-            if (act == null) h.note("请到播放页开启通知权限")
-            else if (Notify.hasPermission(c)) h.note("通知权限已开启")
-            else Notify.ensurePermission(act)
+        other.addView(V4.row(c, "通知权限", if (Notify.hasPermission(c)) "已开启 · 点此查看系统通知设置" else "未开启 · 点此申请", rightText = "", onClick = {
+            if (act == null) {
+                h.note("请到播放页开启通知权限")
+            } else if (Notify.hasPermission(c)) {
+                h.note("通知权限已开启")
+                try {
+                    act.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, act.packageName))
+                } catch (_: Exception) { }
+            } else {
+                Notify.ensurePermission(act)
+                h.note("已发起通知权限申请，请在系统弹窗里允许")
+            }
         }))
         other.addView(Ui.divider(c))
         other.addView(V4.row(c, "新闻推送", if (Prefs.newsNotify()) "已开启（退到后台后推送）" else "关闭", onClick = {
@@ -1235,34 +1346,85 @@ object HomePages {
 
     fun moreTools(h: Host): View {
         val c = h.ctx()
+        val act = c as? Activity
         val page = Ui.vertical(c).apply {
             setBackgroundColor(Ui.pageBg)
-            setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 22))
+            setPadding(0, 0, 0, Ui.dp(c, 22))
         }
-        page.addView(Ui.text(c, "更多工具", 24f, Ui.TEXT, true).apply {
-            setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 8))
-        })
+        page.addView(V4.topBar(c, "更多工具", { act?.let { Ui.exit(it) } }))
+
+        fun redetectLan() {
+            h.note("正在探测内网端点…")
+            Intranet.detect(c) { ok ->
+                h.refreshPage()
+                h.note(if (ok) "内网端点可达 · ${Intranet.lastProbeMs} ms" else "内网端点不可达")
+            }
+        }
+        fun redetectOnline() {
+            h.note("正在检测在线服务器…")
+            ServiceStatus.refresh(c, force = true) { snap ->
+                h.refreshPage()
+                h.note(if (snap.service) "在线服务器已连接" else "在线服务器未连接")
+            }
+        }
+        fun showInfo(title: String, lines: List<String>, retry: (() -> Unit)?) {
+            val a = act
+            if (a == null) {
+                h.note(lines.joinToString(" "))
+            } else {
+                val actions: List<Pair<String, () -> Unit>> =
+                    if (retry != null) listOf("重新检测" to retry, "知道了" to { })
+                    else listOf("知道了" to { })
+                ChoiceCard.show(a, SelfCheck.LEVEL_BLUE, title, lines, actions)
+            }
+        }
 
         page.addView(Ui.section(c, "连接状态"))
+        val svc = ServiceStatus.current
         val g1 = V4.card(c, 4)
-        g1.addView(V4.row(c, "当前端点", if (Intranet.lanReachable) "内网直连" else "DDNS / 外网", rightText = if (Intranet.lanReachable) "内网" else "外网"))
+        g1.addView(V4.row(c, "当前端点", if (Intranet.lanReachable) "内网直连" else "DDNS / 外网",
+            rightText = if (Intranet.lanReachable) "内网" else "外网", onClick = {
+                showInfo("当前端点", listOf(
+                    "当前选路：${if (Intranet.lanReachable) "内网直连" else "DDNS / 外网"}"
+                    + "（内网端点${if (Intranet.lanReachable) "可达" else "不可达"}）",
+                    "内网端点：${Intranet.LAN_HOST}:${Intranet.PROBE_PORT} · " +
+                        (if (Intranet.lastProbeMs >= 0) "${Intranet.lastProbeMs} ms" else "未测"),
+                    "在线服务器：${Prefs.serverUrl()} · " +
+                        if (svc.service) "已连接" else svc.serviceNote,
+                    "选路规则：内网端点可达时直连，否则由 DDNS 外网端口兜底。"
+                ), retry = { redetectLan() })
+            }))
         g1.addView(Ui.divider(c))
         g1.addView(V4.row(c, "内网端点探测",
             "${Intranet.LAN_HOST}:${Intranet.PROBE_PORT} · " +
                 (if (Intranet.lastProbeMs >= 0) "${Intranet.lastProbeMs} ms" else "未测"),
-            rightText = if (Intranet.lastProbeMs >= 0) "${Intranet.lastProbeMs} ms" else "未测"))
+            rightText = if (Intranet.lastProbeMs >= 0) "${Intranet.lastProbeMs} ms" else "探测",
+            onClick = { redetectLan() }))
         g1.addView(Ui.divider(c))
-        val svc = ServiceStatus.current
         g1.addView(V4.row(c, "8084 未能连接至内网",
             if (Intranet.lanReachable) "内网可达，不触发" else "内网不可达，启动时提示",
-            rightText = if (Intranet.lanReachable) "正常" else "未连接"))
+            rightText = if (Intranet.lanReachable) "正常" else "未连接", onClick = {
+                showInfo("8084 · 内网连通提示", listOf(
+                    "8084 是启动自检里的提示编号：未能连接至内网端点。",
+                    "当前状态：" + if (Intranet.lanReachable) "内网端点可达，不会触发 8084。"
+                    else "内网端点不可达，会按降级策略走 DDNS / 外网。",
+                    "本地浏览、收藏和设置不受影响；回到内网后重新探测即可恢复。"
+                ), retry = { redetectLan() })
+            }))
         g1.addView(Ui.divider(c))
         val svcDetail = if (svc.service)
             (if (svc.pingMs > 0) "往返 ${svc.pingMs} ms · 信号 ${svc.bars} 格" else "信号 ${svc.bars} 格")
         else svc.serviceNote
         g1.addView(V4.row(c, "在线服务器",
             Prefs.serverUrl() + " · " + svcDetail,
-            rightText = if (svc.service) "已连接" else "未连接"))
+            rightText = if (svc.service) "已连接" else "未连接", onClick = {
+                showInfo("在线服务器", listOf(
+                    "服务器地址：${Prefs.serverUrl()}",
+                    "连接状态：" + if (svc.service) "已连接（信号 ${svc.bars} 格）" else "未连接",
+                    "检测结果：" + svcDetail,
+                    "可在「显示与朗读设置」里修改服务器地址。"
+                ), retry = { redetectOnline() })
+            }))
         page.addView(g1)
 
         page.addView(Ui.section(c, "常用工具"))

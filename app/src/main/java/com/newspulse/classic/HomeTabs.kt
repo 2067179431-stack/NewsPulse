@@ -94,8 +94,21 @@ object HomeTabs {
         val overlay = FrameLayout(c).apply {
             setBackgroundColor(0x99000000.toInt())
             isClickable = true
+            isFocusableInTouchMode = true
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setOnKeyListener { _, keyCode, ev ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK && ev.action == android.view.KeyEvent.ACTION_UP) {
+                    dismissPicker(host, overlayRef)
+                    onChanged()
+                    true
+                } else false
+            }
+            // 4.0.13：点遮罩空白处也能关闭并刷新栏目条，不再像点不动
+            setOnClickListener {
+                dismissPicker(host, overlayRef)
+                onChanged()
+            }
         }
         val sheet = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -106,6 +119,8 @@ object HomeTabs {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             ).apply { setMargins(Ui.dp(c, 8), 0, Ui.dp(c, 8), Ui.dp(c, 10)) }
+            // 4.0.13：卡片自身吞掉点击，别让点空白处穿透到遮罩把面板关掉
+            setOnClickListener { }
         }
         val titleRow = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
