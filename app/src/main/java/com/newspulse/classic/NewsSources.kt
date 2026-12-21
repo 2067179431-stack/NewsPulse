@@ -249,6 +249,35 @@ object NewsSources {
     fun bySub(list: List<Entry>, filterId: String, sub: String): List<Entry> =
         if (sub == "全部" || sub.isBlank()) list else list.filter { subOf(it, filterId) == sub }
 
+    /**
+     * 4.0.17 今日热榜：把同一件事的多家来源合并计热度。
+     * 规则：同一规范化标题被几家不同来源报道，来源数越多排越前；数量相同按发布时间排。
+     * 只统计真实抓取条目，演示与占位一律不进榜。
+     */
+    fun hot(limit: Int = 20): List<Entry> {
+        val real = cached().filter { it.source != "拾闻演示源" && it.source != "拾闻" }
+        val groups = LinkedHashMap<String, MutableList<Entry>>()
+        real.forEach { e ->
+            val key = e.title.replace(Regex("[^\u4e00-\u9fa5a-zA-Z0-9]"), "").take(14)
+            if (key.length >= 4) groups.getOrPut(key) { ArrayList() }.add(e)
+        }
+        return groups.values.map { g ->
+            val best = g.maxByOrNull { it.timestamp }!!
+            val sources = g.map { it.source }.toSet()
+            Triple(best, sources.size, g.size)
+        }.sortedWith(compareByDescending<Triple<Entry, Int, Int>> { it.second }
+            .thenByDescending { it.first.timestamp }
+            .thenByDescending { it.third })
+            .take(limit)
+            .mapIndexed { i, t ->
+                val e = t.first
+                val n = t.second
+                val prefix = if (n > 1) "$n 家媒体报道" else "热门"
+                val newSummary = if (e.summary.isBlank()) prefix else prefix + " · " + e.summary
+                e.copy(summary = newSummary, title = "${i + 1}. " + e.title)
+            }
+    }
+
     /** 首页「最新」每次从不同分类轮流取，避免前 8 条全挤在同一类。 */
     fun diverseLatest(list: List<Entry>, limit: Int = 8): List<Entry> {
         val buckets = LinkedHashMap<String, ArrayDeque<Entry>>()

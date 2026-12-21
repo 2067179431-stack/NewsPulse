@@ -1,5 +1,7 @@
 package com.newspulse.classic
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -75,6 +77,7 @@ class DetailActivity : AppCompatActivity() {
             setContentView(root)
             return
         }
+        ReadHistory.record(e)
 
         // 标题
         val title = Ui.text(c, FullText.plain(e.title), 24f, Ui.TEXT, true).apply {
@@ -236,6 +239,20 @@ class DetailActivity : AppCompatActivity() {
                 try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(e.link))) }
                 catch (_: Exception) { Dialogs.toast(this@DetailActivity, "没有可打开网页的应用") }
             } else Dialogs.toast(this@DetailActivity, "该条目没有原文链接")
+        }).apply {
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply {
+                setMargins(0, 0, Ui.dp(c, 8), 0)
+            }
+        })
+        addView(V4.outlineButton(c, "复制链接", {
+            val e2 = entry
+            if (e2 == null || e2.link.isBlank()) {
+                Dialogs.toast(this@DetailActivity, "该条目没有可复制的链接")
+            } else {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("原文链接", e2.link))
+                Dialogs.toast(this@DetailActivity, "链接已复制")
+            }
         }).apply {
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 46), 1f).apply {
                 setMargins(0, 0, Ui.dp(c, 8), 0)

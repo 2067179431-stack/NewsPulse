@@ -92,6 +92,18 @@ object Motion {
         }.start()
     }
 
+    /** 双击防抖：500ms 内的重复点击直接忽略，避免连点开出两个页面。 */
+    private val lastClick = java.util.WeakHashMap<View, Long>()
+
+    fun clickOnce(v: View, block: () -> Unit) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastClick[v] ?: 0L
+        if (now - last < 500L) return
+        lastClick[v] = now
+        pop(v)
+        block()
+    }
+
     /** 点击回弹：0.92 → 1。 */
     fun pop(v: View) {
         v.animate().cancel()

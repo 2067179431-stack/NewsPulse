@@ -825,6 +825,8 @@ object HomePages {
         page.addView(mineGroup(c,
             V4.row(c, "账户信息", "头像与个性签名", onClick = { h.openAccount() }),
             V4.row(c, "我的收藏", "${RssHub.favorites().size} 条收藏", rightText = "${RssHub.favorites().size} 条", onClick = { h.openList("favorite", "我的收藏") }),
+            V4.row(c, "阅读历史", "${ReadHistory.list().size} 条记录", rightText = "查看", onClick = { h.openList("readHistory", "阅读历史") }),
+            V4.row(c, "今日热榜", "多家媒体都在报的新闻", rightText = "热榜", onClick = { h.openList("hot", "今日热榜") }),
             V4.row(c, "消息", "未读通知与公告", rightText = "查看", onClick = { h.openList("message", "消息") }),
             V4.row(c, "更多工具", "连接状态、缓存与测试", rightText = "更多", onClick = { h.openList("more", "更多工具") })
         ))

@@ -172,7 +172,7 @@ object V4 {
             addView(Ui.text(c, "›", 19f, Ui.MUTED, false, Gravity.CENTER).apply {
                 setPadding(Ui.dp(c, 4), 0, 0, 0)
             })
-            setOnClickListener { Motion.pop(this); onClick() }
+            setOnClickListener { Motion.clickOnce(this) { onClick() } }
             A11y.tag(this, title + if (sub.isNotBlank()) "，$sub" else "" + "，双击进入")
         }
     }

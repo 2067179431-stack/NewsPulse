@@ -626,7 +626,7 @@ fun applyNight(c: Context) { night = Prefs.isNight() }
         }
         addView(right)
 
-        setOnClickListener { Motion.pop(this); onClick(e) }
+        setOnClickListener { Motion.clickOnce(this) { onClick(e) } }
     }
 
     fun thumbPlaceholder(seed: String): GradientDrawable {

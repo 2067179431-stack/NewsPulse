@@ -86,6 +86,8 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
             kind.startsWith("keyword:") -> showKeywordList(kind.removePrefix("keyword:"))
             kind == "notificationSettings" -> showNotifySettings()
             kind == "video" -> showVideoList()
+            kind == "readHistory" -> showReadHistory()
+            kind == "hot" -> showHot()
             kind == "tip" -> showSimpleEntries(NewsSources.tip()) { e -> openEntry(e) }
             kind == "live" -> showSimpleEntries(NewsSources.live()) { e -> openEntry(e) }
             kind == "virtual" -> showVirtualList()
@@ -565,6 +567,78 @@ class ListActivity : AppCompatActivity(), HomePages.Host {
         }
         refresher = { load(true) }
         load(false)
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    private fun showReadHistory() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+        val box = Ui.vertical(c)
+        val clearHolder = Ui.vertical(c)
+        root.addView(box)
+        root.addView(clearHolder)
+        fun paint() {
+            val list = ReadHistory.list()
+            box.removeAllViews(); clearHolder.removeAllViews()
+            if (list.isEmpty()) {
+                box.addView(Ui.text(c, "还没有阅读记录。\n点开任意文章详情后，会在这里留痕。", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(Ui.dp(c, 20), Ui.dp(c, 40), Ui.dp(c, 20), Ui.dp(c, 40))
+                })
+            } else {
+                list.forEach { item ->
+                    box.addView(Ui.newsRow(c, item.toEntry()) { openEntry(it) })
+                }
+                clearHolder.addView(V4.outlineButton(c, "清空全部阅读记录", {
+                    ChoiceCard.show(this, SelfCheck.LEVEL_YELLOW, "清空阅读历史",
+                        listOf("将删除本机全部 ${list.size} 条阅读记录，收藏不受影响。"),
+                        listOf("清空" to {
+                            ReadHistory.clear()
+                            paint()
+                            note("阅读历史已清空")
+                        }, "取消" to { }))
+                }).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 44)
+                    ).apply { setMargins(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), 0) }
+                })
+            }
+        }
+        refresher = {
+            NoteBar.show(this, "正在刷新阅读历史…")
+            paint()
+        }
+        paint()
+        bodyHost.addView(Ui.scroll(c, root))
+    }
+
+    private fun showHot() {
+        val c = this
+        val root = Ui.vertical(c).apply { setPadding(0, 0, 0, Ui.dp(c, 16)) }
+        val noteView = Ui.text(c, "正在聚合今日热榜…", 11.5f, Ui.MUTED, false, Gravity.CENTER).apply {
+            setPadding(Ui.dp(c, 12), Ui.dp(c, 6), Ui.dp(c, 12), Ui.dp(c, 6))
+        }
+        val box = Ui.vertical(c)
+        root.addView(noteView)
+        root.addView(box)
+        fun paint() {
+            val list = NewsSources.hot(20)
+            box.removeAllViews()
+            if (list.isEmpty()) {
+                box.addView(Ui.text(c, "暂时排不出热榜。\n连网抓取新闻后，多家媒体共同报道的新闻会自动上榜。", 13f, Ui.SUB, false, Gravity.CENTER).apply {
+                    setPadding(Ui.dp(c, 20), Ui.dp(c, 36), Ui.dp(c, 20), Ui.dp(c, 36))
+                })
+                noteView.text = "暂无数据"
+            } else {
+                list.forEach { e -> box.addView(Ui.newsRow(c, e) { openEntry(it) }) }
+                noteView.text = "热度 = 报道同一事件的不同媒体数量 · 共 ${list.size} 条"
+            }
+        }
+        fun fetch(force: Boolean) {
+            NewsSources.all(force) { _, _ -> paint() }
+        }
+        refresher = { fetch(true) }
+        paint()
+        if (NewsSources.cached().isEmpty()) fetch(false)
         bodyHost.addView(Ui.scroll(c, root))
     }
 
