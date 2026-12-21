@@ -5,9 +5,9 @@ package com.newspulse.classic
  * 4.0.4：全量 UI 重构 + 多源聚合 + 播客/广播播放器重做 + 迈进2027。
  */
 object AppVer {
-    const val CODE = 54
-    const val NAME = "4.0.17"
-    const val DISPLAY = "v4.0.17"
-    const val LINE = "拾闻 Classic v4.0.17 · 在线服务"
+    const val CODE = 55
+    const val NAME = "4.0.18"
+    const val DISPLAY = "v4.0.18"
+    const val LINE = "拾闻 Classic v4.0.18 · 在线服务"
     const val BRAND_NAME = "拾闻"
 }
